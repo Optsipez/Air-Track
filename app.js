@@ -275,7 +275,7 @@ function normAdb(f) {
 /* ---------- derived state ---------- */
 const PH = {
   sched: ['Scheduled', ''], delayed: ['Delayed', 'warn'], checkin: ['Check-in open', ''], boarding: ['Boarding', 'warn'], gate: ['At the gate', ''],
-  taxi: ['Taxiing', 'air'], air: ['In the air', 'air'], ground: ['On the ground', ''], landed: ['Landed', 'ok'], past: ['Arrived', 'ok'],
+  hold: ['Waiting to take off', 'warn'], taxi: ['Taxiing', 'air'], air: ['In the air', 'air'], ground: ['On the ground', ''], landed: ['Landed', 'ok'], past: ['Arrived', 'ok'],
   canceled: ['Cancelled', 'bad'], diverted: ['Diverted', 'bad'], nosig: ['No signal yet', ''], unknown: ['Waiting for data', ''], future: ['Upcoming', '']
 };
 function routeOf(st) {
@@ -303,7 +303,7 @@ function deriveLeg(r, s, lv, depHint) {
     prog = clamp(fromO / Math.max(1, fromO + left), 0, 1);
     if (live.ground || (live.alt < 100 && (live.gs || 0) < 60)) {
       if (left < 15 && prog > 0.5) phase = 'landed';
-      else if (fromO < 15) phase = (live.gs || 0) > 4 ? 'taxi' : 'gate';
+      else if (fromO < 15) phase = (live.gs || 0) > 4 ? 'taxi' : (depS && T >= depS - 5 * MIN ? 'hold' : 'gate');
       else phase = 'ground';
     } else phase = 'air';
   } else if (live) phase = live.ground ? 'ground' : 'air';
@@ -326,12 +326,15 @@ function deriveLeg(r, s, lv, depHint) {
     else if (depE && T >= depE) phase = 'nosig';
   }
   if ((phase === 'sched' || phase === 'checkin') && delay >= 15) phase = 'delayed';
+  const departed = !!(s && s.depR) || ['air', 'landed', 'past', 'canceled', 'diverted'].includes(phase);
+  const late = !departed && depS && T > depS ? Math.round((T - depS) / MIN) : 0;
+  if (['sched', 'checkin', 'boarding', 'gate'].includes(phase) && late >= 10 && !(depE && depE > T)) phase = 'delayed';
   if (prog == null) {
     if (phase === 'landed' || phase === 'past') prog = 1;
     else if (phase === 'air' && depE && eta && eta > depE) prog = clamp((T - depE) / (eta - depE), 0, 0.99);
     else prog = 0;
   }
-  return { o, d, has, total, left, fromO, prog, phase, depS, depE, arrS: s ? s.arrS : null, eta, delay, live, status };
+  return { o, d, has, total, left, fromO, prog, phase, depS, depE, arrS: s ? s.arrS : null, eta, delay, late, live, status };
 }
 function derive(f) {
   const st = S[f.id] || (S[f.id] = newState());
@@ -366,7 +369,7 @@ function turnNeed(f, st) {
 function turn(f, st, D) {
   const inb = st.inb;
   if (!inb) return null;
-  if (['air', 'landed', 'past', 'taxi', 'canceled'].includes(D.phase)) return { done: true, inb };
+  if (['air', 'landed', 'past', 'taxi', 'hold', 'canceled'].includes(D.phase)) return { done: true, inb };
   const n = turnNeed(f, st);
   if (inb.here) return { inb, here: true, cls: 'ok', text: `Your plane is already on the ground at ${D.o ? D.o.iata : 'the airport'}`, ...n };
   if (!inb.route || inb.elsewhere || inb.unseen || inb.none) return { inb, ...n };
@@ -386,7 +389,9 @@ function headline(f, D) {
   switch (D.phase) {
     case 'sched': case 'delayed': case 'checkin': case 'boarding': case 'gate':
       if (D.depE && D.depE > T) return 'Departs in ' + fmtDur(D.depE - T);
+      if (D.late >= 1) return 'Not airborne yet';
       return D.depE ? 'Due to depart' : 'At the gate';
+    case 'hold': return 'Waiting to take off';
     case 'taxi': return D.fromO != null && D.fromO < 15 ? 'Taxiing for take-off' : 'Taxiing';
     case 'air': return D.eta ? (D.eta > T ? 'Lands in ' + fmtDur(D.eta - T) : 'Landing now') : 'In the air';
     case 'landed': return D.landedAt ? 'Landed ' + fmtDur(T - D.landedAt) + ' ago' : 'Landed';
@@ -406,6 +411,10 @@ function subline(f, D) {
     return `${st} at ${fAlt(lv.alt)} · ${fSpd(lv.gs)}`;
   }
   if (D.phase === 'air' && D.lost) return 'Out of receiver range, position estimated';
+  if (D.late >= 1 && !(D.depE && D.depE > now()) && ['delayed', 'boarding', 'sched', 'gate', 'checkin', 'hold', 'taxi', 'nosig'].includes(D.phase)) {
+    const past = `${fmtDur(D.late * MIN)} past its ${fmtT(D.depS)} departure`;
+    return D.phase === 'taxi' ? 'Pushed back · ' + past : D.phase === 'hold' ? 'Transponder on at ' + (D.o ? D.o.iata : 'the airport') + ' · ' + past : past;
+  }
   if (D.delay >= 5 && ['sched', 'delayed', 'checkin', 'boarding', 'gate'].includes(D.phase)) return `${D.delay}m late · now ${fmtT(D.depE)}`;
   if (D.depE && ['sched', 'checkin', 'boarding', 'gate', 'future'].includes(D.phase)) return 'Scheduled ' + when(D.depE);
   if ((D.phase === 'landed' || D.phase === 'past') && D.eta) return 'Arrived ' + when(D.landedAt || D.eta);
@@ -469,7 +478,7 @@ async function jobAircraft(f, st) {
 }
 async function jobInbound(f, st) {
   const D = derive(f);
-  if (['air', 'landed', 'past', 'canceled', 'future'].includes(D.phase) || !D.o) return 'skip';
+  if (['air', 'landed', 'past', 'canceled', 'future', 'taxi', 'hold'].includes(D.phase) || !D.o) return 'skip';
   if (D.depE && D.depE - now() > 14 * HR) return 'skip';
   const reg = String((st.sched && st.sched.reg) || f.tail || '').toUpperCase();
   if (!reg) return 'skip';
@@ -512,12 +521,14 @@ function interval(job, f, st, res) {
       if (!hasKey()) return 5 * MIN;
       if (unitsLeft() < 20) return 6 * HR;
       if (done) return 6 * HR;
+      if (D.phase !== 'air' && soon != null && soon < 30 * MIN) return 5 * MIN;
       if (D.phase === 'air' || (soon != null && soon < 3 * HR)) return 10 * MIN;
       if (soon != null && soon < 24 * HR) return 30 * MIN;
       return 4 * HR;
     case 'live':
       if (res === 'skip') return 10 * MIN;
-      if (D.phase === 'air' || D.phase === 'taxi') return 40e3;
+      if (D.phase === 'air' || D.phase === 'taxi' || D.phase === 'hold') return 40e3;
+      if (D.late >= 1) return 60e3;
       if (D.phase === 'landed') return 4 * MIN;
       if (done) return HR;
       if (soon != null && soon > 3 * HR) return 10 * MIN;
@@ -564,11 +575,12 @@ function watch(f) {
   if (p) {
     const say = (txt, tag) => event(f, txt, tag);
     if (p.phase !== cur.phase) {
-      if (cur.phase === 'air' && ['sched', 'delayed', 'checkin', 'boarding', 'gate', 'taxi'].includes(p.phase)) say(`${who} took off from ${o}`, 'air');
+      if (cur.phase === 'air' && ['sched', 'delayed', 'checkin', 'boarding', 'gate', 'taxi', 'hold'].includes(p.phase)) say(`${who} took off from ${o}`, 'air');
+      else if (cur.phase === 'hold' && p.phase !== 'taxi') say(`${who}'s plane is waiting to take off at ${o}`, 'hold');
       else if (cur.phase === 'air' && p.phase === 'nosig') say(`${who} is in the air, ${D.d ? 'heading to ' + d : 'signal found'}`, 'air');
       else if (cur.phase === 'landed' && p.phase !== 'past') say(`${who} landed in ${d}`, 'landed');
       else if (cur.phase === 'boarding') say(`${who}'s flight is boarding${D.gate ? ' at gate ' + D.gate : ''}`, 'boarding');
-      else if (cur.phase === 'taxi' && p.phase !== 'air') say(`${who} is taxiing at ${o}`, 'taxi');
+      else if (cur.phase === 'taxi' && !['air', 'hold'].includes(p.phase)) say(`${who}'s plane has pushed back and is taxiing at ${o}`, 'taxi');
       else if (cur.phase === 'canceled') say(`${who}'s flight ${dispNum(f)} was cancelled`, 'canceled');
       else if (cur.phase === 'diverted') say(`${who}'s flight ${dispNum(f)} has diverted`, 'diverted');
     }
@@ -577,6 +589,7 @@ function watch(f) {
     if (p.risk && cur.risk && p.risk !== cur.risk && T && T.text) say(`Inbound plane for ${who}: ${T.text.toLowerCase()}`, 'risk');
     if (p.inbPh && p.inbPh !== 'landed' && p.inbPh !== 'here' && (cur.inbPh === 'landed' || cur.inbPh === 'here')) say(`The plane for ${who}'s flight has landed at ${o}`, 'inb');
   }
+  if (D.late >= 20 && ['delayed', 'boarding', 'nosig', 'hold'].includes(D.phase) && !st.flags.late && p) { st.flags.late = 1; event(f, `${who}'s flight hasn't taken off yet, ${fmtDur(D.late * MIN)} after its ${fmtT(D.depS)} departure time`, 'late'); }
   if (D.phase === 'air' && D.eta && D.eta - now() < 30 * MIN && D.eta > now() && !st.flags.l30) { st.flags.l30 = 1; if (p) event(f, `${who} lands in ${d} in about ${fmtDur(D.eta - now())}`, 'l30'); }
   st.prev = cur;
 }
@@ -642,7 +655,7 @@ function simTick() {
 }
 
 /* ---------- rendering: passes ---------- */
-const RANK = { air: 0, taxi: 1, boarding: 2, gate: 2, delayed: 3, checkin: 3, sched: 4, nosig: 4, unknown: 5, ground: 5, landed: 6, diverted: 6, future: 7, past: 8, canceled: 9 };
+const RANK = { air: 0, taxi: 1, hold: 1, boarding: 2, gate: 2, delayed: 3, checkin: 3, sched: 4, nosig: 4, unknown: 5, ground: 5, landed: 6, diverted: 6, future: 7, past: 8, canceled: 9 };
 function passHTML(f, D) {
   const col = pcol(f.color), [lab, cls] = PH[D.phase] || PH.unknown, st = S[f.id];
   const T = turn(f, st, D);
@@ -690,7 +703,7 @@ function endHTML(ap, side, D, f, st) {
   let label, main, sched, kv = [];
   if (dep) {
     main = D.depE; sched = D.depS && D.depE && Math.abs(D.depE - D.depS) >= 5 * MIN ? D.depS : null;
-    label = s.depR || ['air', 'landed', 'past', 'diverted'].includes(D.phase) || (D.depE && D.depE < T && !['sched', 'delayed', 'boarding', 'gate', 'checkin'].includes(D.phase)) ? 'Departed' : 'Departs';
+    label = s.depR || ['air', 'landed', 'past', 'diverted'].includes(D.phase) ? 'Departed' : D.late >= 1 ? 'Scheduled departure' : 'Departs';
     if (s.termO) kv.push(['Terminal', s.termO]); if (s.gateO) kv.push(['Gate', s.gateO]); if (s.desk) kv.push(['Check-in', s.desk]);
   } else {
     main = D.landedAt && ['landed', 'past'].includes(D.phase) ? D.landedAt : D.eta; sched = D.arrS && main && Math.abs(main - D.arrS) >= 5 * MIN ? D.arrS : null;
@@ -716,6 +729,7 @@ function teleHTML(f, st, D) {
     else if (D.phase === 'future') msg = 'Live tracking switches on a few hours before departure.';
     else if (mode === 'live' && relayChecked && !relay) msg = 'Live positions are off on this link. The free feeds don\u2019t let websites read them directly, so Contrail needs its relay: open Contrail from your Vercel link, or add a relay URL in Settings.';
     else if (st.err.live) msg = 'Can\u2019t reach the live feeds right now (' + st.err.live + '). Retrying automatically.';
+    else if (D.late >= 1) msg = 'No transponder signal picked up yet. Receiver coverage on the ground is patchy at some airports, so the plane may only appear once it takes off.';
     else msg = 'No transponder signal for this flight yet. It shows up once the aircraft is powered up with its flight number set, usually around push-back.';
     return `<div class="card"><h3>Live telemetry</h3><p class="sub">${esc(msg)}</p></div>`;
   }
@@ -738,7 +752,7 @@ function inbHTML(f, st, D) {
     return `<div class="card">${head}<p class="sub">This flight is underway, so the turnaround is done.${esc(n)}</p></div>`;
   }
   const reg = (st.sched && st.sched.reg) || f.tail;
-  if (!T && ['air', 'landed', 'past', 'taxi', 'canceled', 'diverted'].includes(D.phase)) return '';
+  if (!T && ['air', 'landed', 'past', 'taxi', 'hold', 'canceled', 'diverted'].includes(D.phase)) return '';
   if (!T || (!T.inbD && !T.here)) {
     let msg, act = '';
     if (mode === 'demo' && !f.sample) msg = 'Runs on your live link.';
@@ -780,7 +794,7 @@ function planHTML(f, st, D) {
     title = 'Getting to the airport';
     cells.push(['Leave home by', fmtT(leave), leave > T ? 'in ' + fmtDur(leave - T) : 'already passed'], ['Be at ' + home + ' by', fmtT(be), fmtDay(be)]);
     note = `Based on arriving ${fmtDur(settings.early * MIN)} before departure and a ${settings.drive}-minute drive. Change these in Settings.`;
-  } else if (D.d.iata === home && ['air', 'taxi', 'sched', 'delayed', 'boarding', 'gate', 'nosig', 'landed', 'checkin', 'unknown'].includes(D.phase) && (D.eta || D.landedAt)) {
+  } else if (D.d.iata === home && ['air', 'taxi', 'hold', 'sched', 'delayed', 'boarding', 'gate', 'nosig', 'landed', 'checkin', 'unknown'].includes(D.phase) && (D.eta || D.landedAt)) {
     const land = ['landed'].includes(D.phase) ? D.landedAt : D.eta, out = land + settings.exit * MIN, leave = out - settings.drive * MIN;
     title = 'Picking ' + (f.who || 'them') + ' up';
     cells.push(['Leave home at', fmtT(leave), leave > T ? 'in ' + fmtDur(leave - T) : 'now'], ['Out of arrivals around', fmtT(out), (st.sched && st.sched.termD ? 'Terminal ' + st.sched.termD : '') + (st.sched && st.sched.belt ? ' · belt ' + st.sched.belt : '')]);
@@ -821,6 +835,7 @@ function renderDetail() {
     const legs = st.legs ? `<div class="card" style="margin-top:18px"><h3>This flight number has ${st.legs.length} legs</h3><p class="sub">Pick the one you're tracking.</p><div style="display:flex;gap:8px;flex-wrap:wrap">${st.legs.map(l => `<button class="btn ${st.sched && st.sched.o && st.sched.o.icao === l.icao ? 'pri' : ''}" data-act="leg" data-id="${esc(f.id)}" data-v="${esc(l.icao)}">${esc(l.o)} → ${esc(l.d)}</button>`).join('')}</div></div>` : '';
     const notes = [];
     if (st.schedNote) notes.push(st.schedNote);
+    if (st.sched && st.sched.at && !f.sample && ['boarding', 'delayed', 'sched', 'checkin', 'gate'].includes(D.phase) && D.depS && D.depS - now() < HR) notes.push(`Airline status checked ${fmtDur(now() - st.sched.at)} ago. It can lag behind events like push-back; the live position takes over once the plane's transponder is picked up`);
     if (st.err.sched && hasKey()) notes.push('Schedule lookup: ' + st.err.sched);
     if (!D.has && !f.sample && mode === 'live') notes.push(st.routeMiss ? 'Route not found in the open database. Add an AeroDataBox key in Settings for full schedules.' : 'Looking up the route…');
     const rm = pendingRemove && pendingRemove.id === f.id && pendingRemove.t > now();
