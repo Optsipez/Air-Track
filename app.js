@@ -320,11 +320,24 @@ function deriveLeg(r, s, lv, depHint) {
     else if (/boarding|gateclosed/.test(status)) phase = 'boarding';
     else if (phase === 'unknown' && /checkin/.test(status)) phase = 'checkin';
   }
-  if (s && s.arrR) eta = s.arrR;
-  else if (s && s.arrE && phase === 'air') eta = s.arrE;
-  else if (phase === 'air' && live && left != null && (live.gs || 0) > 120) eta = T + left / (live.gs * 1.852) * HR + (left > 150 ? 9 : 4) * MIN;
-  else if (s && (s.arrE || s.arrS)) eta = s.arrE || s.arrS;
-  else if (depE && total) eta = depE + total / 830 * HR + 22 * MIN;
+  // Arrival estimate. Airline estimates can ignore a departure delay, so check them against
+  // the departure plus scheduled block time, and once airborne against distance and speed.
+  const block = s && s.arrS && s.depS && s.arrS > s.depS ? s.arrS - s.depS : null;
+  const onGround = ['boarding', 'checkin', 'gate', 'hold', 'taxi'].includes(phase) || (phase === 'unknown' && s && !s.depR && /expected|delayed|boarding|gateclosed|checkin/.test(status));
+  const depRef = s && s.depR ? s.depR : depE ? (onGround ? Math.max(depE, T) : depE) : null;
+  const expect = depRef && block ? depRef + block - (s && s.depR ? 15 * MIN : 0) : null;
+  let phys = null;
+  if (phase === 'air' && live && left != null) {
+    const cruise = (live.gs || 0) >= 350;
+    phys = T + left / ((cruise ? live.gs : 455) * 1.852) * HR + (left > 150 ? (cruise ? 9 : 13) : 4) * MIN;
+  }
+  const airline = s ? (s.arrE || s.arrS) : null;
+  let etaSrc = null;
+  if (s && s.arrR) { eta = s.arrR; etaSrc = 'airline'; }
+  else if (phys) { if (s && s.arrE && Math.abs(s.arrE - phys) < 30 * MIN) { eta = s.arrE; etaSrc = 'airline'; } else { eta = phys; etaSrc = 'distance'; } }
+  else if (airline && (!expect || airline > expect - 40 * MIN)) { eta = airline; etaSrc = 'airline'; }
+  else if (expect) { eta = expect; etaSrc = 'schedule'; }
+  else if (depE && total) { eta = depE + total / 830 * HR + 22 * MIN; etaSrc = 'distance'; }
   if (phase === 'unknown') {
     if (depE && T < depE) phase = 'sched';
     else if (eta && T > eta + 25 * MIN) phase = 'past';
@@ -339,7 +352,7 @@ function deriveLeg(r, s, lv, depHint) {
     else if (phase === 'air' && depE && eta && eta > depE) { const up = s && s.depR ? s.depR : depE + 20 * MIN; prog = clamp((T - up) / Math.max(MIN, eta - up), 0, 0.99); }
     else prog = 0;
   }
-  return { o, d, has, total, left, fromO, prog, phase, depS, depE, arrS: s ? s.arrS : null, eta, delay, late, live, status, est };
+  return { o, d, has, total, left, fromO, prog, phase, depS, depE, arrS: s ? s.arrS : null, eta, etaSrc, delay, late, live, status, est };
 }
 function derive(f) {
   const st = S[f.id] || (S[f.id] = newState());
@@ -721,7 +734,7 @@ function endHTML(ap, side, D, f, st) {
     if (s.termO) kv.push(['Terminal', s.termO]); if (s.gateO) kv.push(['Gate', s.gateO]); if (s.desk) kv.push(['Check-in', s.desk]);
   } else {
     main = D.landedAt && ['landed', 'past'].includes(D.phase) ? D.landedAt : D.eta; sched = D.arrS && main && Math.abs(main - D.arrS) >= 5 * MIN ? D.arrS : null;
-    label = ['landed', 'past'].includes(D.phase) ? 'Landed' : (s.arrE || s.arrS) ? 'Arrives' : 'Estimated arrival';
+    label = ['landed', 'past'].includes(D.phase) ? 'Landed' : D.etaSrc === 'distance' ? 'Estimated landing (distance and speed)' : D.etaSrc === 'schedule' ? 'Estimated arrival (adjusted for delay)' : (s.arrE || s.arrS) ? 'Arrives' : 'Estimated arrival';
     if (s.termD) kv.push(['Terminal', s.termD]); if (s.gateD) kv.push(['Gate', s.gateD]); if (s.belt) kv.push(['Bags', 'belt ' + s.belt]);
   }
   const local = main && ap.tz && ap.tz !== userTZ ? `${fmtT(main, ap.tz)} local` : '';
