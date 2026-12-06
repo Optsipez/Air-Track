@@ -297,7 +297,7 @@ function deriveLeg(r, s, lv, depHint) {
   const delay = s && s.depS && (s.depR || s.depE) ? Math.round(((s.depR || s.depE) - s.depS) / MIN) : 0;
   const live = lv && T - lv.ts < 15 * MIN ? lv : null;
   const status = String((s && s.status) || '').toLowerCase();
-  let phase = 'unknown', prog = null, left = null, eta = null, fromO = null;
+  let phase = 'unknown', prog = null, left = null, eta = null, fromO = null, est = false;
   if (live && has) {
     left = gcKm(live, d); fromO = gcKm(live, o);
     prog = clamp(fromO / Math.max(1, fromO + left), 0, 1);
@@ -311,7 +311,12 @@ function deriveLeg(r, s, lv, depHint) {
     if (/cancel/.test(status)) phase = 'canceled';
     else if (/divert/.test(status)) phase = 'diverted';
     else if (/arrived|landed/.test(status)) phase = 'landed';
-    else if (phase === 'unknown' && /enroute|departed|approaching/.test(status)) phase = 'air';
+    else if (phase === 'unknown' && (/enroute|approaching/.test(status) || (/departed/.test(status) && s && s.depR))) { phase = 'air'; est = !live; }
+    else if (phase === 'unknown' && /departed/.test(status)) {
+      // "Departed" without a runway time means the plane left the gate, not that it took off
+      const off = (s && s.depE) || depS;
+      if (off && T > off + 50 * MIN) { phase = 'air'; est = true; } else phase = 'taxi';
+    }
     else if (/boarding|gateclosed/.test(status)) phase = 'boarding';
     else if (phase === 'unknown' && /checkin/.test(status)) phase = 'checkin';
   }
@@ -331,10 +336,10 @@ function deriveLeg(r, s, lv, depHint) {
   if (['sched', 'checkin', 'boarding', 'gate'].includes(phase) && late >= 10 && !(depE && depE > T)) phase = 'delayed';
   if (prog == null) {
     if (phase === 'landed' || phase === 'past') prog = 1;
-    else if (phase === 'air' && depE && eta && eta > depE) prog = clamp((T - depE) / (eta - depE), 0, 0.99);
+    else if (phase === 'air' && depE && eta && eta > depE) { const up = s && s.depR ? s.depR : depE + 20 * MIN; prog = clamp((T - up) / Math.max(MIN, eta - up), 0, 0.99); }
     else prog = 0;
   }
-  return { o, d, has, total, left, fromO, prog, phase, depS, depE, arrS: s ? s.arrS : null, eta, delay, late, live, status };
+  return { o, d, has, total, left, fromO, prog, phase, depS, depE, arrS: s ? s.arrS : null, eta, delay, late, live, status, est };
 }
 function derive(f) {
   const st = S[f.id] || (S[f.id] = newState());
@@ -411,6 +416,8 @@ function subline(f, D) {
     return `${st} at ${fAlt(lv.alt)} · ${fSpd(lv.gs)}`;
   }
   if (D.phase === 'air' && D.lost) return 'Out of receiver range, position estimated';
+  if (D.phase === 'air' && D.est) return 'No live signal yet, position estimated from airline times';
+  if (D.phase === 'taxi' && !lv) return 'Left the gate' + (D.late >= 1 ? ` · ${fmtDur(D.late * MIN)} past its ${fmtT(D.depS)} departure` : '');
   if (D.late >= 1 && !(D.depE && D.depE > now()) && ['delayed', 'boarding', 'sched', 'gate', 'checkin', 'hold', 'taxi', 'nosig'].includes(D.phase)) {
     const past = `${fmtDur(D.late * MIN)} past its ${fmtT(D.depS)} departure`;
     return D.phase === 'taxi' ? 'Pushed back · ' + past : D.phase === 'hold' ? 'Transponder on at ' + (D.o ? D.o.iata : 'the airport') + ' · ' + past : past;
@@ -703,7 +710,7 @@ function endHTML(ap, side, D, f, st) {
   let label, main, sched, kv = [];
   if (dep) {
     main = D.depE; sched = D.depS && D.depE && Math.abs(D.depE - D.depS) >= 5 * MIN ? D.depS : null;
-    label = s.depR || ['air', 'landed', 'past', 'diverted'].includes(D.phase) ? 'Departed' : D.late >= 1 ? 'Scheduled departure' : 'Departs';
+    label = s.depR || ['air', 'landed', 'past', 'diverted'].includes(D.phase) ? 'Departed' : ['taxi', 'hold'].includes(D.phase) && s.depE && s.depE <= T ? 'Left the gate' : D.late >= 1 ? 'Scheduled departure' : 'Departs';
     if (s.termO) kv.push(['Terminal', s.termO]); if (s.gateO) kv.push(['Gate', s.gateO]); if (s.desk) kv.push(['Check-in', s.desk]);
   } else {
     main = D.landedAt && ['landed', 'past'].includes(D.phase) ? D.landedAt : D.eta; sched = D.arrS && main && Math.abs(main - D.arrS) >= 5 * MIN ? D.arrS : null;
