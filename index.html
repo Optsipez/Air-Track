@@ -210,7 +210,7 @@ button{cursor:pointer}
 </style>
 <section class="detail" id="detail" aria-live="polite"></section>
 <footer class="foot" id="foot">
-  Live positions from <a href="https://airplanes.live" target="_blank" rel="noopener">airplanes.live</a>, <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a> and <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL 1.0) · routes and aircraft from <a href="https://www.adsbdb.com" target="_blank" rel="noopener">adsbdb</a> · schedules, gates and inbound legs from <a href="https://aerodatabox.com" target="_blank" rel="noopener">AeroDataBox</a> with your own key · map from Natural Earth.
+  Live positions from <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL 1.0) and <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a> through your relay · routes and aircraft from <a href="https://www.adsbdb.com" target="_blank" rel="noopener">adsbdb</a> · schedules, gates and inbound legs from <a href="https://aerodatabox.com" target="_blank" rel="noopener">AeroDataBox</a> with your own key · map from Natural Earth.
   Pickup times, turnaround risk and ETAs without a schedule are Contrail's estimates, not airline information. Always confirm with the airline.
 </footer>
 
@@ -272,6 +272,9 @@ label.f small{font-weight:400;color:var(--ink2);font-size:13px}
   <form id="setForm" novalidate>
     <h2>Settings</h2>
     <p class="note" id="setDemoNote" hidden>You're in the preview, which can't reach flight data. These settings take effect on your live link.</p>
+    <label class="f">Live relay URL <small>Needed for live positions on a link that has no relay of its own, like GitHub Pages. Paste your Vercel link or Cloudflare Worker address. Leave it empty on your Vercel link.</small><input class="in" id="sRelay" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://air-track.vercel.app"></label>
+    <p class="note" id="sRelayOut"></p>
+    <div class="hr"></div>
     <label class="f">AeroDataBox API key <small>Optional. Unlocks schedules, delays, terminals, gates, baggage belts and the plane flying in to operate each flight, hours before departure. The key stays in this browser only.</small><input class="in" id="sKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste key"></label>
     <div class="two">
       <label class="f">Key from<select class="in" id="sProv"><option value="rapid">RapidAPI</option><option value="market">API.market</option></select></label>

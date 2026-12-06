@@ -1,4 +1,4 @@
-/* Contrail — family flight tracker. Live ADS-B (airplanes.live, adsb.fi, adsb.lol), routes (adsbdb), optional schedules (AeroDataBox). */
+/* Contrail — family flight tracker. Live ADS-B (adsb.lol, adsb.fi) through a small relay, routes (adsbdb), optional schedules (AeroDataBox). */
 {
 'use strict';
 
@@ -152,31 +152,34 @@ async function getJSON(url, opt = {}, ms = 10000) {
     return tx ? JSON.parse(tx) : null;
   } finally { clearTimeout(tm); }
 }
-const FEEDS = [
-  { name: 'airplanes.live', base: 'https://api.airplanes.live/v2', p: { cs: 'callsign', reg: 'reg', hex: 'hex' } },
-  { name: 'adsb.fi', base: 'https://opendata.adsb.fi/api/v2', p: { cs: 'callsign', reg: 'registration', hex: 'hex' } },
-  { name: 'adsb.lol', base: 'https://api.adsb.lol/v2', p: { cs: 'callsign', reg: 'reg', hex: 'hex' } }
-].map(f => Object.assign(f, { until: 0, last: 0, fail: 0 }));
-let feedIx = 0, lastFeed = null, feedErr = 0;
-async function adsb(kind, val) {
-  let lastErr = null;
-  for (let i = 0; i < FEEDS.length; i++) {
-    const f = FEEDS[(feedIx + i) % FEEDS.length];
-    if (f.until > now()) continue;
-    const wait = f.last + 1150 - now();
-    if (wait > 0) await sleep(wait);
-    f.last = now();
-    try {
-      const j = await getJSON(`${f.base}/${f.p[kind]}/${encodeURIComponent(val)}`, {}, 9000);
-      f.fail = 0; feedIx = (FEEDS.indexOf(f) + 1) % FEEDS.length; lastFeed = { name: f.name, t: now() }; feedErr = 0;
-      return { list: (j && (j.ac || j.aircraft)) || [], src: f.name };
-    } catch (e) {
-      lastErr = e; f.fail++;
-      f.until = now() + (e.status === 429 ? Math.max((e.retry || 0) * 1000, 5 * MIN) : Math.min(10 * MIN, 30e3 * 2 ** (f.fail - 1)));
-    }
+/* The free ADS-B feeds send no CORS header, so the page reads them through a relay (api/live.js on Vercel, or a Cloudflare Worker). */
+let relay = null, relayChecked = false, lastFeed = null, feedErr = 0, lastAdsb = 0;
+function relayCandidates() {
+  const c = [], s = String(settings.relay || '').trim().replace(/\/+$/, '');
+  if (/^https:\/\/[^\s]+$/.test(s)) c.push(/\/api\/live$/.test(s) || /workers\.dev/.test(s) ? s : s + '/api/live');
+  if (/^https?:$/.test(location.protocol) && !/github\.io$/.test(location.hostname)) c.push(location.origin + '/api/live');
+  return [...new Set(c)];
+}
+async function findRelay() {
+  relay = null;
+  for (const b of relayCandidates()) {
+    try { const j = await getJSON(b + '?ping=1', {}, 8000); if (j && j.relay === 'contrail') { relay = { base: b, adb: !!j.adb }; break; } }
+    catch (e) { /* try the next one */ }
   }
-  feedErr++;
-  throw lastErr || new Error('No live feed reachable');
+  relayChecked = true; invalidate();
+  return relay;
+}
+const hasKey = () => !!settings.key || !!(relay && relay.adb);
+async function adsb(kind, val) {
+  if (!relay) { const e = new Error('no relay'); e.noRelay = true; throw e; }
+  const wait = lastAdsb + 700 - now();
+  if (wait > 0) await sleep(wait);
+  lastAdsb = now();
+  try {
+    const j = await getJSON(`${relay.base}?kind=${kind}&q=${encodeURIComponent(String(val).toUpperCase())}`, {}, 14000);
+    lastFeed = { name: (j && j.src) || 'relay', t: now() }; feedErr = 0;
+    return { list: (j && j.ac) || [], src: (j && j.src) || 'relay' };
+  } catch (e) { feedErr++; throw e; }
 }
 function bestAc(list) {
   const l = (list || []).filter(a => a && a.lat != null && a.lon != null);
@@ -227,12 +230,19 @@ function spend(n) { if (units.m !== month()) units = { m: month(), n: 0 }; units
 const unitsUsed = () => units.m === month() ? units.n : 0;
 const unitsLeft = () => (+settings.budget || 400) - unitsUsed();
 async function adb(path, cost = 2) {
-  if (!settings.key) throw new Error('No API key');
+  if (!hasKey()) throw new Error('No API key');
   const market = settings.prov === 'market';
-  const base = market ? 'https://prod.api.market/api/v1/aedbx/aerodatabox' : 'https://aerodatabox.p.rapidapi.com';
-  const headers = market ? { 'x-api-market-key': settings.key, accept: 'application/json' } : { 'X-RapidAPI-Key': settings.key, 'X-RapidAPI-Host': 'aerodatabox.p.rapidapi.com' };
+  let url, headers;
+  if (relay) {
+    url = relay.base + '?adb=' + encodeURIComponent(path);
+    headers = { 'x-adb-prov': settings.prov };
+    if (settings.key) headers['x-adb-key'] = settings.key;
+  } else {
+    url = (market ? 'https://prod.api.market/api/v1/aedbx/aerodatabox' : 'https://aerodatabox.p.rapidapi.com') + path;
+    headers = market ? { 'x-api-market-key': settings.key, accept: 'application/json' } : { 'X-RapidAPI-Key': settings.key, 'X-RapidAPI-Host': 'aerodatabox.p.rapidapi.com' };
+  }
   spend(cost);
-  try { const j = await getJSON(base + path, { headers }, 15000); keyBad = false; return j; }
+  try { const j = await getJSON(url, { headers }, 20000); keyBad = false; return j; }
   catch (e) { if (e.status === 401 || e.status === 403) keyBad = true; throw e; }
 }
 function tp(o) {
@@ -400,7 +410,7 @@ function subline(f, D) {
   if (D.depE && ['sched', 'checkin', 'boarding', 'gate', 'future'].includes(D.phase)) return 'Scheduled ' + when(D.depE);
   if ((D.phase === 'landed' || D.phase === 'past') && D.eta) return 'Arrived ' + when(D.landedAt || D.eta);
   if (D.phase === 'nosig') return 'Can take a few minutes after take-off';
-  if (D.phase === 'unknown' && !f.sample) return mode === 'demo' ? 'Live data runs on your own link' : 'Checking live feeds';
+  if (D.phase === 'unknown' && !f.sample) return mode === 'demo' ? 'Live data runs on your own link' : relayChecked && !relay ? 'Live positions off on this link' : 'Checking live feeds';
   return '';
 }
 
@@ -420,7 +430,7 @@ async function jobRoute(f, st) {
   if (r) st.route = r; else st.routeMiss = (st.routeMiss || 0) + 1;
 }
 async function jobSched(f, st) {
-  if (!settings.key || keyBad) return 'skip';
+  if (!hasKey() || keyBad) return 'skip';
   if (unitsLeft() < 4) { st.err.sched = 'Monthly unit budget reached'; return 'skip'; }
   const list = await adb(`/flights/number/${encodeURIComponent(f.iata || f.cs)}/${f.date}?withAircraftImage=false&withLocation=true&dateLocalRole=Departure`);
   const legs = (Array.isArray(list) ? list : []).map(normAdb).filter(l => l.o && l.d);
@@ -464,7 +474,7 @@ async function jobInbound(f, st) {
   const reg = String((st.sched && st.sched.reg) || f.tail || '').toUpperCase();
   if (!reg) return 'skip';
   const o = D.o, ourNum = String(f.iata || f.cs || '').toUpperCase();
-  if (settings.key && !keyBad && unitsLeft() > 6 && (!st.inbKeyAt || now() - st.inbKeyAt > 20 * MIN || (st.inb && st.inb.reg !== reg))) {
+  if (hasKey() && !keyBad && unitsLeft() > 6 && (!st.inbKeyAt || now() - st.inbKeyAt > 20 * MIN || (st.inb && st.inb.reg !== reg))) {
     st.inbKeyAt = now();
     let found = null;
     for (const day of [f.date, addDays(f.date, -1)]) {
@@ -499,7 +509,7 @@ function interval(job, f, st, res) {
   switch (job) {
     case 'route': return st.route || res === 'skip' ? 12 * HR : 10 * MIN;
     case 'sched':
-      if (!settings.key) return 5 * MIN;
+      if (!hasKey()) return 5 * MIN;
       if (unitsLeft() < 20) return 6 * HR;
       if (done) return 6 * HR;
       if (D.phase === 'air' || (soon != null && soon < 3 * HR)) return 10 * MIN;
@@ -521,7 +531,7 @@ function interval(job, f, st, res) {
 }
 let busy = false;
 async function pump(force) {
-  if (busy || mode !== 'live' || (document.hidden && !force)) return;
+  if (busy || mode !== 'live' || !relayChecked || (document.hidden && !force)) return;
   busy = true;
   try {
     for (const f of flights.slice()) {
@@ -531,7 +541,7 @@ async function pump(force) {
         st.next[job] = now() + 5 * MIN;
         let res;
         try { res = await fn(f, st); st.err[job] = null; }
-        catch (e) { st.err[job] = e.status ? 'HTTP ' + e.status : (e.name === 'AbortError' ? 'timed out' : 'unreachable'); }
+        catch (e) { st.err[job] = e.noRelay ? 'no relay' : e.status ? 'HTTP ' + e.status : (e.name === 'AbortError' ? 'timed out' : 'unreachable'); }
         if (!flights.includes(f)) break;
         st.next[job] = now() + interval(job, f, st, res);
         if (res !== 'skip') { watch(f); saveState(f); invalidate(); }
@@ -704,6 +714,7 @@ function teleHTML(f, st, D) {
     else if (D.phase === 'air' && D.lost) msg = 'The plane is out of range of the volunteer receivers (common over oceans and some regions). Its position on the globe is estimated until the signal returns.';
     else if (['landed', 'past'].includes(D.phase)) msg = 'The flight is complete. Live telemetry stops once the transponder switches off.';
     else if (D.phase === 'future') msg = 'Live tracking switches on a few hours before departure.';
+    else if (mode === 'live' && relayChecked && !relay) msg = 'Live positions are off on this link. The free feeds don\u2019t let websites read them directly, so Contrail needs its relay: open Contrail from your Vercel link, or add a relay URL in Settings.';
     else if (st.err.live) msg = 'Can\u2019t reach the live feeds right now (' + st.err.live + '). Retrying automatically.';
     else msg = 'No transponder signal for this flight yet. It shows up once the aircraft is powered up with its flight number set, usually around push-back.';
     return `<div class="card"><h3>Live telemetry</h3><p class="sub">${esc(msg)}</p></div>`;
@@ -731,7 +742,7 @@ function inbHTML(f, st, D) {
   if (!T || (!T.inbD && !T.here)) {
     let msg, act = '';
     if (mode === 'demo' && !f.sample) msg = 'Runs on your live link.';
-    else if (!reg && !settings.key) { msg = `Every flight is operated by a plane that usually flies in from somewhere else first. Add the aircraft's tail number, or an AeroDataBox key, and Contrail finds that plane, tracks it into ${o} and judges whether your departure is at risk.`; act = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px"><button class="btn" data-act="edit" data-id="${esc(f.id)}">Add tail number</button><button class="btn ghost" data-act="settings">Add API key</button></div>`; }
+    else if (!reg && !hasKey()) { msg = `Every flight is operated by a plane that usually flies in from somewhere else first. Add the aircraft's tail number, or an AeroDataBox key, and Contrail finds that plane, tracks it into ${o} and judges whether your departure is at risk.`; act = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px"><button class="btn" data-act="edit" data-id="${esc(f.id)}">Add tail number</button><button class="btn ghost" data-act="settings">Add API key</button></div>`; }
     else if (!reg) msg = 'The airline hasn\u2019t assigned an aircraft yet. It usually appears a day to a few hours before departure, and Contrail checks again automatically.';
     else if (T && T.inb && T.inb.unseen) msg = `${reg} isn\u2019t transmitting right now. It\u2019s probably parked, or out of receiver range. Contrail keeps checking.`;
     else if (T && T.inb && T.inb.elsewhere) msg = `${reg} is currently ${T.inb.live && T.inb.live.ground ? 'on the ground' : 'flying'}${T.inb.cs ? ' as ' + T.inb.cs : ''}${T.inb.route && T.inb.route.o ? ' from ' + T.inb.route.o.iata + ' to ' + T.inb.route.d.iata : ''}, not towards ${o} yet. It may fly another leg first.`;
@@ -810,7 +821,7 @@ function renderDetail() {
     const legs = st.legs ? `<div class="card" style="margin-top:18px"><h3>This flight number has ${st.legs.length} legs</h3><p class="sub">Pick the one you're tracking.</p><div style="display:flex;gap:8px;flex-wrap:wrap">${st.legs.map(l => `<button class="btn ${st.sched && st.sched.o && st.sched.o.icao === l.icao ? 'pri' : ''}" data-act="leg" data-id="${esc(f.id)}" data-v="${esc(l.icao)}">${esc(l.o)} → ${esc(l.d)}</button>`).join('')}</div></div>` : '';
     const notes = [];
     if (st.schedNote) notes.push(st.schedNote);
-    if (st.err.sched && settings.key) notes.push('Schedule lookup: ' + st.err.sched);
+    if (st.err.sched && hasKey()) notes.push('Schedule lookup: ' + st.err.sched);
     if (!D.has && !f.sample && mode === 'live') notes.push(st.routeMiss ? 'Route not found in the open database. Add an AeroDataBox key in Settings for full schedules.' : 'Looking up the route…');
     const rm = pendingRemove && pendingRemove.id === f.id && pendingRemove.t > now();
     const via = D.mid && D.mid.iata ? ` · via ${D.mid.iata}` : '';
@@ -836,7 +847,9 @@ function renderFeed() {
   let cls = '', t = 'Connecting…', note = '';
   if (mode === 'demo') { cls = 'demo'; t = 'Preview · sample flights'; note = '<b>Preview.</b> These are sample flights. Inside Claude this page can\u2019t reach flight data, so open your live link to track real ones.'; }
   else if (mode === 'live') {
-    if (feedErr >= 3) { cls = 'err'; t = 'Live feeds unreachable'; note = 'Can\u2019t reach the live flight feeds right now. Contrail keeps retrying; positions shown are the last known.'; }
+    if (relayChecked && !relay) { cls = 'err'; t = 'Live positions off'; note = '<b>Live positions need the relay.</b> The free flight feeds don\u2019t let websites read them directly. Open Contrail from your Vercel link, or add a relay URL in Settings. Routes and schedules still work.'; }
+    else if (!relayChecked) { t = 'Connecting…'; }
+    else if (feedErr >= 3) { cls = 'err'; t = 'Relay can\u2019t reach feeds'; note = 'The relay is up but can\u2019t reach the live flight feeds right now. Contrail keeps retrying; positions shown are the last known.'; }
     else if (lastFeed) { cls = 'live'; const a = Math.round((now() - lastFeed.t) / 1000); t = `Live · ${lastFeed.name} · ${a < 60 ? a + 's' : fmtDur(a * 1000)} ago`; }
     else { cls = 'live'; t = flights.length ? 'Live · connecting' : 'Live · ready'; }
     if (keyBad) note = (note ? note + ' ' : '') + 'Your AeroDataBox key was refused. Check it in Settings.';
@@ -1144,10 +1157,12 @@ $('#addForm').addEventListener('submit', async e => {
 function openSettings() {
   $('#setDemoNote').hidden = mode !== 'demo';
   $('#sKey').value = settings.key; $('#sProv').value = settings.prov; $('#sBudget').value = settings.budget;
+  $('#sRelay').value = settings.relay || '';
+  $('#sRelayOut').textContent = mode === 'demo' ? '' : relay ? 'Connected to ' + relay.base.replace(/^https:\/\//, '') + (relay.adb ? ' (it also holds a shared AeroDataBox key)' : '') : relayChecked ? 'No relay found yet.' : '';
   document.querySelectorAll('#setForm input[name=alt]').forEach(i => { i.checked = i.value === settings.alt; });
   document.querySelectorAll('#setForm input[name=spd]').forEach(i => { i.checked = i.value === settings.spd; });
   $('#sHome').value = settings.home; $('#sDrive').value = settings.drive; $('#sEarly').value = settings.early; $('#sExit').value = settings.exit;
-  $('#sUnits').textContent = settings.key ? `About ${unitsUsed()} AeroDataBox units used this month by this device (2 per lookup). Contrail slows down near your budget.` : 'Without a key, Contrail uses free open data only.';
+  $('#sUnits').textContent = hasKey() ? `About ${unitsUsed()} AeroDataBox units used this month by this device (2 per lookup). Contrail slows down near your budget.` : 'Without a key, Contrail uses free open data only.';
   $('#sTestOut').textContent = '';
   $('#sAlertsOut').textContent = !('Notification' in window) ? 'This browser can\u2019t show alerts.' : Notification.permission === 'granted' && settings.alerts ? 'Alerts are on.' : Notification.permission === 'denied' ? 'Alerts are blocked in your browser settings.' : '';
   $('#sShare').disabled = mode === 'demo';
@@ -1156,19 +1171,22 @@ function openSettings() {
 }
 $('#setForm').addEventListener('submit', e => {
   e.preventDefault();
-  const oldKey = settings.key;
+  const oldKey = settings.key, oldRelay = settings.relay || '';
+  settings.relay = $('#sRelay').value.trim();
   settings.key = $('#sKey').value.trim(); settings.prov = $('#sProv').value; settings.budget = Math.max(10, +$('#sBudget').value || 400);
   settings.alt = (document.querySelector('#setForm input[name=alt]:checked') || { value: 'ft' }).value;
   settings.spd = (document.querySelector('#setForm input[name=spd]:checked') || { value: 'kt' }).value;
   settings.home = $('#sHome').value.trim().toUpperCase().slice(0, 3) || 'DXB';
   for (const k of ['drive', 'early', 'exit']) { const v = +$('#s' + k[0].toUpperCase() + k.slice(1)).value; if (isFinite(v) && v >= 0) settings[k] = Math.round(v); }
   store.set('settings', settings);
-  if (settings.key !== oldKey) { keyBad = false; flights.forEach(f => { S[f.id].next = {}; S[f.id].inbKeyAt = 0; }); }
-  $('#setDlg').close(); lastDetail = ''; lastPasses = ''; invalidate(); pump(true);
+  const reset = () => flights.forEach(f => { S[f.id].next = {}; S[f.id].inbKeyAt = 0; });
+  if (settings.key !== oldKey) { keyBad = false; reset(); }
+  $('#setDlg').close(); lastDetail = ''; lastPasses = ''; invalidate();
+  if (mode === 'live' && settings.relay !== oldRelay) findRelay().then(() => { reset(); pump(true); }); else pump(true);
 });
 $('#sTest').addEventListener('click', async () => {
   const out = $('#sTestOut'), key = $('#sKey').value.trim();
-  if (!key) { out.textContent = 'Paste a key first.'; return; }
+  if (!key && !(relay && relay.adb)) { out.textContent = 'Paste a key first.'; return; }
   if (mode === 'demo') { out.textContent = 'Test it on your live link.'; return; }
   const keep = [settings.key, settings.prov];
   settings.key = key; settings.prov = $('#sProv').value; out.textContent = 'Testing…';
@@ -1253,9 +1271,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { in
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { /* optional */ });
     checkImport();
     if (!byId(selId)) selId = flights[0] ? flights[0].id : null;
+    findRelay().then(() => pump(true));
     setInterval(pump, 2000);
     setInterval(() => { if (showSamples) simTick(); invalidate(); }, 15000);
-    pump(true);
   }
   invalidate();
   gSize();
