@@ -288,7 +288,23 @@ function routeOf(st) {
   }
   return r && r.o && r.d ? { o: r.o, d: r.d, mid: r.mid } : null;
 }
-function deriveLeg(r, s, lv, depHint) {
+/* Landing estimate from a position. The direct (great-circle) distance is a lower bound: real routes
+   can be much longer (airspace closures, airways, holding). The airline's scheduled block time already
+   includes that, so blend toward it in proportion to the distance still to fly. */
+function landingEstimate(fix, fixTs, gs, d, total, s, takeoff) {
+  const left = gcKm(fix, d), cruise = (gs || 0) >= 350;
+  const phys = fixTs + left / ((cruise ? gs : 455) * 1.852) * HR + (left > 150 ? (cruise ? 9 : 13) : 4) * MIN;
+  const block = s && s.arrS && s.depS && s.arrS > s.depS ? s.arrS - s.depS : null;
+  const sched = block && takeoff ? takeoff + block - 30 * MIN : null;
+  let eta = phys, src = 'distance', hi = null;
+  if (sched && sched > phys) {
+    const w = 0.55 * clamp(left / Math.max(1, total || left), 0, 1);
+    eta = phys + w * (sched - phys); src = 'blend'; hi = sched;
+  }
+  if (s && s.arrE && Math.abs(s.arrE - eta) < 25 * MIN) { eta = s.arrE; src = 'airline'; }
+  return { eta, src, lo: phys, hi };
+}
+function deriveLeg(r, s, lv, depHint, airDep) {
   const T = now(), o = r && r.o, d = r && r.d;
   const has = !!(o && d && o.lat != null && d.lat != null);
   const total = has ? gcKm(o, d) : null;
@@ -303,7 +319,7 @@ function deriveLeg(r, s, lv, depHint) {
     live = Object.assign({}, live, { lat: elat, lon: elon, fixLat: live.lat, fixLon: live.lon, drAge: age });
   }
   const status = String((s && s.status) || '').toLowerCase();
-  let phase = 'unknown', prog = null, left = null, eta = null, fromO = null, est = false;
+  let phase = 'unknown', prog = null, left = null, eta = null, fromO = null, estPosFlag = false;
   if (live && has) {
     left = gcKm(live, d); fromO = gcKm(live, o);
     prog = clamp(fromO / Math.max(1, fromO + left), 0, 1);
@@ -317,11 +333,11 @@ function deriveLeg(r, s, lv, depHint) {
     if (/cancel/.test(status)) phase = 'canceled';
     else if (/divert/.test(status)) phase = 'diverted';
     else if (/arrived|landed/.test(status)) phase = 'landed';
-    else if (phase === 'unknown' && (/enroute|approaching/.test(status) || (/departed/.test(status) && s && s.depR))) { phase = 'air'; est = !live; }
+    else if (phase === 'unknown' && (/enroute|approaching/.test(status) || (/departed/.test(status) && s && s.depR))) { phase = 'air'; estPosFlag = !live; }
     else if (phase === 'unknown' && /departed/.test(status)) {
       // "Departed" without a runway time means the plane left the gate, not that it took off
       const off = (s && s.depE) || depS;
-      if (off && T > off + 50 * MIN) { phase = 'air'; est = true; } else phase = 'taxi';
+      if (off && T > off + 50 * MIN) { phase = 'air'; estPosFlag = true; } else phase = 'taxi';
     }
     else if (/boarding|gateclosed/.test(status)) phase = 'boarding';
     else if (phase === 'unknown' && /checkin/.test(status)) phase = 'checkin';
@@ -332,15 +348,13 @@ function deriveLeg(r, s, lv, depHint) {
   const onGround = ['boarding', 'checkin', 'gate', 'hold', 'taxi'].includes(phase) || (phase === 'unknown' && s && !s.depR && /expected|delayed|boarding|gateclosed|checkin/.test(status));
   const depRef = s && s.depR ? s.depR : depE ? (onGround ? Math.max(depE, T) : depE) : null;
   const expect = depRef && block ? depRef + block - (s && s.depR ? 15 * MIN : 0) : null;
-  let phys = null;
-  if (phase === 'air' && live && left != null) {
-    const cruise = (live.gs || 0) >= 350;
-    phys = T + left / ((cruise ? live.gs : 455) * 1.852) * HR + (left > 150 ? (cruise ? 9 : 13) : 4) * MIN;
-  }
+  const takeoff = (s && s.depR) || (s && s.depE && s.depE < T ? s.depE + 15 * MIN : null) || airDep || null;
+  let est = null;
+  if (phase === 'air' && live && left != null) est = landingEstimate(live, T, live.gs, d, total, s, takeoff);
   const airline = s ? (s.arrE || s.arrS) : null;
-  let etaSrc = null;
+  let etaSrc = null, etaLo = null, etaHi = null;
   if (s && s.arrR) { eta = s.arrR; etaSrc = 'airline'; }
-  else if (phys) { if (s && s.arrE && Math.abs(s.arrE - phys) < 30 * MIN) { eta = s.arrE; etaSrc = 'airline'; } else { eta = phys; etaSrc = 'distance'; } }
+  else if (est) { eta = est.eta; etaSrc = est.src; etaLo = est.lo; etaHi = est.hi; }
   else if (airline && (!expect || airline > expect - 40 * MIN)) { eta = airline; etaSrc = 'airline'; }
   else if (expect) { eta = expect; etaSrc = 'schedule'; }
   else if (depE && total) { eta = depE + total / 830 * HR + 22 * MIN; etaSrc = 'distance'; }
@@ -358,27 +372,38 @@ function deriveLeg(r, s, lv, depHint) {
     else if (phase === 'air' && depE && eta && eta > depE) { const up = s && s.depR ? s.depR : depE + 20 * MIN; prog = clamp((T - up) / Math.max(MIN, eta - up), 0, 0.99); }
     else prog = 0;
   }
-  return { o, d, has, total, left, fromO, prog, phase, depS, depE, arrS: s ? s.arrS : null, eta, etaSrc, delay, late, live, status, est };
+  return { o, d, has, total, left, fromO, prog, phase, depS, depE, arrS: s ? s.arrS : null, eta, etaSrc, etaLo, etaHi, delay, late, live, status, est: estPosFlag, takeoff };
 }
 function derive(f) {
   const st = S[f.id] || (S[f.id] = newState());
   const r = routeOf(st), s = st.sched;
-  const D = deriveLeg(r, s, st.live, f.dep || null);
+  const D = deriveLeg(r, s, st.live, f.dep || null, st.air && st.air.dep);
   D.mid = r && r.mid;
   const T = now(), t = todayStr();
   if (!D.live) {
     if (st.landedAt && !['canceled', 'diverted'].includes(D.phase)) { D.phase = T - st.landedAt < 3 * HR ? 'landed' : 'past'; D.prog = 1; D.eta = D.eta && D.eta < T ? D.eta : st.landedAt; }
-    else if (st.air && ['unknown', 'nosig', 'sched', 'delayed', 'air'].includes(D.phase)) {
-      const eta = (s && (s.arrE || s.arrS)) || st.air.eta;
-      if (eta && T < eta + 30 * MIN) { D.phase = 'air'; D.lost = true; D.eta = eta; D.prog = clamp((T - st.air.dep) / Math.max(MIN, eta - st.air.dep), 0, 0.99); }
-      else { D.phase = 'past'; D.prog = 1; D.eta = eta; }
+    else if (st.air && ['unknown', 'nosig', 'sched', 'delayed', 'air', 'taxi', 'hold', 'boarding', 'gate', 'checkin'].includes(D.phase)) {
+      // Seen airborne before, no live fix now: carry on from the last fix
+      const fx = st.live && !st.live.ground && D.has ? st.live : null;
+      let eta = s && s.arrR ? s.arrR : null;
+      if (!eta && fx) { const e = landingEstimate(fx, fx.ts, fx.gs, D.d, D.total, s, D.takeoff || st.air.dep); eta = e.eta; D.etaSrc = e.src; D.etaLo = e.lo; D.etaHi = e.hi; }
+      if (!eta) eta = D.eta;
+      if (eta && T < eta + 30 * MIN) {
+        D.phase = 'air'; D.lost = true; D.eta = eta;
+        if (fx) {
+          const fr = clamp((T - fx.ts) / Math.max(MIN, eta - fx.ts), 0, 0.99);
+          D.estPos = d3.geoInterpolate([fx.lon, fx.lat], [D.d.lon, D.d.lat])(fr);
+          const ep = { lon: D.estPos[0], lat: D.estPos[1] };
+          D.fromO = gcKm(ep, D.o); D.left = gcKm(ep, D.d); D.prog = clamp(D.fromO / Math.max(1, D.fromO + D.left), 0, 0.99);
+        } else D.prog = clamp((T - st.air.dep) / Math.max(MIN, eta - st.air.dep), 0, 0.99);
+      } else { D.phase = 'past'; D.prog = 1; D.eta = eta; }
     }
   }
   if (D.phase === 'landed' && !st.landedAt) st.landedAt = (s && s.arrR) || (D.live && D.live.ts) || T;
   if (D.phase === 'air' && D.live) { st.air = st.air || { dep: (s && s.depR) || T }; st.air.eta = D.eta; }
   if (f.date > addDays(t, 1) && !['air', 'taxi', 'landed', 'canceled'].includes(D.phase)) D.phase = 'future';
   if (f.date < addDays(t, -2) && ['unknown', 'nosig', 'sched'].includes(D.phase)) D.phase = 'past';
-  if (D.has && D.phase === 'air' && !D.live) {
+  if (D.has && D.phase === 'air' && !D.live && !D.estPos) {
     const ip = d3.geoInterpolate([D.o.lon, D.o.lat], [D.d.lon, D.d.lat]);
     D.estPos = ip(D.prog);
   }
@@ -497,6 +522,7 @@ async function jobLive(f, st) {
   if (!ac) { st.miss = now(); return; }
   const lv = normAc(ac, res.src);
   st.live = lv;
+  if (!lv.ground && lv.alt > 500) st.air = st.air || { dep: lv.ts };
   const last = st.trail[st.trail.length - 1];
   if (!lv.ground && (!last || Math.abs(last[0] - lv.lon) + Math.abs(last[1] - lv.lat) > 0.02)) st.trail.push([+lv.lon.toFixed(3), +lv.lat.toFixed(3)]);
   if (!st.route && !st.sched && lv.cs && lv.cs !== cs) { const r = await lookupRoute(lv.cs); if (r) st.route = r; }
@@ -741,7 +767,8 @@ function endHTML(ap, side, D, f, st) {
     if (s.termO) kv.push(['Terminal', s.termO]); if (s.gateO) kv.push(['Gate', s.gateO]); if (s.desk) kv.push(['Check-in', s.desk]);
   } else {
     main = D.landedAt && ['landed', 'past'].includes(D.phase) ? D.landedAt : D.eta; sched = D.arrS && main && Math.abs(main - D.arrS) >= 5 * MIN ? D.arrS : null;
-    label = ['landed', 'past'].includes(D.phase) ? 'Landed' : D.etaSrc === 'distance' ? 'Estimated landing (distance and speed)' : D.etaSrc === 'schedule' ? 'Estimated arrival (adjusted for delay)' : (s.arrE || s.arrS) ? 'Arrives' : 'Estimated arrival';
+    label = ['landed', 'past'].includes(D.phase) ? 'Landed' : D.etaSrc === 'blend' ? 'Estimated landing' : D.etaSrc === 'distance' ? 'Estimated landing (direct route)' : D.etaSrc === 'schedule' ? 'Estimated arrival (adjusted for delay)' : (s.arrE || s.arrS) ? 'Arrives' : 'Estimated arrival';
+    if (D.etaSrc === 'blend' && D.etaLo && D.etaHi && !['landed', 'past'].includes(D.phase)) kv.push(['Likely between', fmtT(D.etaLo) + ' and ' + fmtT(D.etaHi)]);
     if (s.termD) kv.push(['Terminal', s.termD]); if (s.gateD) kv.push(['Gate', s.gateD]); if (s.belt) kv.push(['Bags', 'belt ' + s.belt]);
   }
   const local = main && ap.tz && ap.tz !== userTZ ? `${fmtT(main, ap.tz)} local` : '';
