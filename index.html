@@ -83,6 +83,7 @@ button{cursor:pointer}
 .gctl{position:absolute;right:12px;bottom:12px;display:flex;flex-direction:column;gap:6px}
 .gctl button{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);display:grid;place-items:center;font:700 20px/1 B612,sans-serif}
 .gctl svg{width:20px;height:20px}
+.gctl button.on{background:var(--mag);border-color:var(--mag);color:#fff}
 .glabel{position:absolute;left:14px;top:12px;font-size:13px;color:var(--ink2);background:color-mix(in srgb,var(--panel) 82%,transparent);padding:4px 10px;border-radius:999px;pointer-events:none}
 .passes{padding:18px max(2vw,14px) 22px;display:flex;flex-direction:column;gap:12px;max-height:min(74vh,700px);overflow-y:auto}
 .ph{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
@@ -97,6 +98,7 @@ button{cursor:pointer}
     <div class="gctl">
       <button id="zin" aria-label="Zoom in">+</button>
       <button id="zout" aria-label="Zoom out">−</button>
+      <button id="zfollow" aria-label="Follow the selected plane" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
       <button id="zfit" aria-label="Fit selected flight"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     </div>
   </section>

@@ -295,7 +295,13 @@ function deriveLeg(r, s, lv, depHint) {
   const depS = s && s.depS ? s.depS : depHint || null;
   const depE = s ? (s.depR || s.depE || s.depS || depHint || null) : depHint || null;
   const delay = s && s.depS && (s.depR || s.depE) ? Math.round(((s.depR || s.depE) - s.depS) / MIN) : 0;
-  const live = lv && T - lv.ts < 15 * MIN ? lv : null;
+  let live = lv && T - lv.ts < 15 * MIN ? lv : null;
+  if (live && has && !live.ground && (live.gs || 0) > 100 && live.trk != null && T - live.ts > 10e3) {
+    // Between fixes, move the plane along its last track at its last speed (never past the destination)
+    const age = T - live.ts, room = Math.max(0, gcKm(live, d) - 8);
+    const [elon, elat] = destPt(live.lat, live.lon, live.trk, Math.min(live.gs * 1.852 * age / HR, room));
+    live = Object.assign({}, live, { lat: elat, lon: elon, fixLat: live.lat, fixLon: live.lon, drAge: age });
+  }
   const status = String((s && s.status) || '').toLowerCase();
   let phase = 'unknown', prog = null, left = null, eta = null, fromO = null, est = false;
   if (live && has) {
@@ -426,6 +432,7 @@ function subline(f, D) {
   const lv = D.live;
   if (D.phase === 'air' && lv) {
     const v = lv.vs || 0, st = v > 400 ? 'Climbing' : v < -400 ? 'Descending' : lv.alt > 18000 ? 'Cruising' : 'Level';
+    if (lv.drAge > 2 * MIN) return `Last fix ${fmtDur(lv.drAge)} ago · moving by estimate`;
     return `${st} at ${fAlt(lv.alt)} · ${fSpd(lv.gs)}`;
   }
   if (D.phase === 'air' && D.lost) return 'Out of receiver range, position estimated';
@@ -551,7 +558,7 @@ function interval(job, f, st, res) {
       return 4 * HR;
     case 'live':
       if (res === 'skip') return 10 * MIN;
-      if (D.phase === 'air' || D.phase === 'taxi' || D.phase === 'hold') return 40e3;
+      if (D.phase === 'air' || D.phase === 'taxi' || D.phase === 'hold') return 30e3;
       if (D.late >= 1) return 60e3;
       if (D.phase === 'landed') return 4 * MIN;
       if (done) return HR;
@@ -787,10 +794,11 @@ function teleHTML(f, st, D) {
     ['Altitude', fAlt(lv.alt)], ['Ground speed', fSpd(lv.gs)],
     ['Vertical rate', lv.vs == null ? '—' : (lv.vs > 0 ? '+' : '') + fVs(lv.vs)], ['Track', lv.trk == null ? '—' : Math.round(lv.trk) + '° ' + compass(lv.trk)],
     ['Flown', fKm(D.fromO)], ['To go', fKm(D.left)],
-    ['Squawk', sq ? sq + (sqAlert ? ' · ' + sqAlert : '') : '—', !!sqAlert], ['Position', lv.lat.toFixed(2) + ', ' + lv.lon.toFixed(2)]
+    ['Squawk', sq ? sq + (sqAlert ? ' · ' + sqAlert : '') : '—', !!sqAlert], ['Last fix', (lv.fixLat ?? lv.lat).toFixed(2) + ', ' + (lv.fixLon ?? lv.lon).toFixed(2)]
   ];
   const age = Math.max(0, Math.round((now() - lv.ts) / 1000));
-  return `<div class="card"><h3>Live telemetry</h3><p class="sub">From ${esc(lv.src)}, ${age < 90 ? age + ' seconds' : fmtDur(age * 1000)} ago${lv.emerg ? ' · emergency: ' + esc(lv.emerg) : ''}</p>
+  const stale = age > 120 ? ` No new position since then, so the plane on the globe is moving along its last heading at its last speed. The free receivers may have lost it; it usually reappears.` : age > 10 ? ' Between fixes, the plane on the globe keeps moving along its heading.' : '';
+  return `<div class="card"><h3>Live telemetry</h3><p class="sub">Last fix from ${esc(lv.src)}, ${age < 90 ? age + ' seconds' : fmtDur(age * 1000)} ago.${esc(stale)}${lv.emerg ? ' · emergency: ' + esc(lv.emerg) : ''}</p>
     <div class="tele">${cells.map(([k, v, a]) => `<div><small>${esc(k)}</small><b class="${a ? 'alert' : ''}">${esc(v)}</b></div>`).join('')}</div></div>`;
 }
 function inbHTML(f, st, D) {
@@ -923,7 +931,24 @@ function renderFeed() {
 }
 let dirty = false;
 function invalidate() { if (dirty) return; dirty = true; requestAnimationFrame(() => { dirty = false; renderAll(); }); }
-function renderAll() { renderFeed(); renderPasses(); renderDetail(); gDraw(); }
+let follow = false;
+function followPos() {
+  const f = byId(selId); if (!f) return null;
+  const D = derive(f);
+  if (D.live && !D.live.ground) return [D.live.lon, D.live.lat];
+  return D.estPos || null;
+}
+function setFollow(on) {
+  follow = !!on;
+  const b = $('#zfollow'); if (b) { b.setAttribute('aria-pressed', follow ? 'true' : 'false'); b.classList.toggle('on', follow); }
+  $('#glabel').textContent = follow ? 'Following ' + ((byId(selId) || {}).who || 'the plane') + ' · drag to stop' : 'Drag to turn · pinch to zoom';
+  if (follow) { const p = followPos(); if (p) flyTo([-p[0], -p[1]], Math.max(G.k, 18), 900); else { toast('Follow starts once the plane is in the air'); } }
+}
+function renderAll() {
+  renderFeed(); renderPasses(); renderDetail();
+  if (follow && !G.dragging) { const p = followPos(); if (p && !G.flying) G.rot = [-p[0], -p[1], 0]; }
+  gDraw();
+}
 
 /* ---------- globe ---------- */
 const G = { cv: $('#globe'), box: $('#globeBox'), w: 0, h: 0, dpr: 1, rot: [-40, -18, 0], k: 0.95, anim: 0, hits: [], labels: [], queue: [] };
@@ -1004,6 +1029,7 @@ function plane(c, P, ll, trk, size, fill, pal, hollow) {
   c.lineJoin = 'round'; c.lineWidth = 3.2 * 24 / size; c.strokeStyle = pal.halo; c.stroke(PLANE);
   if (hollow) { c.lineWidth = 1.6 * 24 / size; c.strokeStyle = fill; c.stroke(PLANE); } else { c.fillStyle = fill; c.fill(PLANE); }
   c.restore();
+  G.labels.push([p[0] - size / 2 - 2, p[1] - size / 2 - 2, p[0] + size / 2 + 2, p[1] + size / 2 + 2]);
   return p;
 }
 function drawFlight(c, path, P, it, pal) {
@@ -1042,7 +1068,7 @@ function drawFlight(c, path, P, it, pal) {
   label(c, P, d, D.d.iata, pal, 8, -7, fnt);
   if (pos) {
     const trk = lv ? lv.trk : bearing(pos[1], pos[0], d[1], d[0]);
-    const p = plane(c, P, pos, trk, sel ? 28 : 22, col, pal, !lv);
+    const p = plane(c, P, pos, trk, sel ? 28 : 22, col, pal, !lv || lv.drAge > 2 * MIN);
     if (p) { G.hits.push({ id: f.id, x: p[0], y: p[1] }); label(c, P, pos, f.who, pal, 15, 20, `600 ${sel ? 14 : 12}px Barlow, sans-serif`, col); }
   } else {
     const at = ['landed', 'past'].includes(D.phase) ? d : o, p = P(at);
@@ -1052,14 +1078,16 @@ function drawFlight(c, path, P, it, pal) {
   c.globalAlpha = 1;
 }
 function flyTo(rot, k, ms = 1100) {
-  cancelAnimationFrame(G.anim);
+  cancelAnimationFrame(G.anim); G.flying = false;
   const r0 = G.rot.slice(), k0 = G.k;
   let dl = rot[0] - r0[0]; dl = ((dl + 540) % 360) - 180;
   const r1 = [r0[0] + dl, rot[1]];
   if (reduced) { G.rot = [r1[0], r1[1], 0]; G.k = k; gDraw(); return; }
   const t0 = performance.now();
+  G.flying = true;
   const step = t => {
     const p = Math.min(1, (t - t0) / ms), e = d3.easeCubicInOut(p);
+    if (p >= 1) G.flying = false;
     G.rot = [r0[0] + (r1[0] - r0[0]) * e, r0[1] + (r1[1] - r0[1]) * e, 0];
     G.k = k0 * Math.pow(k / k0, e);
     gDraw();
@@ -1088,8 +1116,10 @@ gRO.observe(G.box);
   const pinch = () => { const v = [...pts.values()]; return Math.hypot(v[0][0] - v[1][0], v[0][1] - v[1][1]) || 1; };
   const start = () => { drag = { pts: new Map(pts), rot: G.rot.slice(), k: G.k, d: pts.size === 2 ? pinch() : 0, moved: drag ? drag.moved : false }; };
   G.cv.addEventListener('pointerdown', e => {
+    G.dragging = true;
+    if (follow) setFollow(false);
     try { G.cv.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-    cancelAnimationFrame(G.anim);
+    cancelAnimationFrame(G.anim); G.flying = false;
     pts.set(e.pointerId, [e.offsetX, e.offsetY]);
     if (pts.size === 1) drag = null;
     start(); drag.x = e.offsetX; drag.y = e.offsetY;
@@ -1097,7 +1127,7 @@ gRO.observe(G.box);
   G.cv.addEventListener('pointermove', e => {
     if (!pts.has(e.pointerId) || !drag) return;
     pts.set(e.pointerId, [e.offsetX, e.offsetY]);
-    if (pts.size >= 2 && drag.d) { G.k = clamp(drag.k * pinch() / drag.d, 0.8, 14); drag.moved = true; gDraw(); return; }
+    if (pts.size >= 2 && drag.d) { G.k = clamp(drag.k * pinch() / drag.d, 0.8, 28); drag.moved = true; gDraw(); return; }
     const dx = e.offsetX - drag.x, dy = e.offsetY - drag.y;
     if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
     const s = 57.2958 / (gBase() * G.k);
@@ -1105,6 +1135,7 @@ gRO.observe(G.box);
     gDraw();
   });
   const end = e => {
+    G.dragging = false;
     const wasDrag = drag && drag.moved;
     pts.delete(e.pointerId);
     if (pts.size === 1) { start(); const v = [...pts.values()][0]; drag.x = v[0]; drag.y = v[1]; drag.moved = true; return; }
@@ -1118,12 +1149,13 @@ gRO.observe(G.box);
   };
   G.cv.addEventListener('pointerup', end);
   G.cv.addEventListener('pointercancel', end);
-  G.cv.addEventListener('wheel', e => { e.preventDefault(); cancelAnimationFrame(G.anim); G.k = clamp(G.k * Math.exp(-e.deltaY * 0.0015), 0.8, 14); gDraw(); }, { passive: false });
+  G.cv.addEventListener('wheel', e => { e.preventDefault(); cancelAnimationFrame(G.anim); G.flying = false; G.k = clamp(G.k * Math.exp(-e.deltaY * 0.0015), 0.8, 28); gDraw(); }, { passive: false });
   G.cv.addEventListener('dblclick', () => fitFlight(byId(selId)));
 }
-$('#zin').addEventListener('click', () => flyTo(G.rot, clamp(G.k * 1.6, 0.8, 14), 350));
-$('#zout').addEventListener('click', () => flyTo(G.rot, clamp(G.k / 1.6, 0.8, 14), 350));
-$('#zfit').addEventListener('click', () => fitFlight(byId(selId)));
+$('#zin').addEventListener('click', () => flyTo(G.rot, clamp(G.k * 1.6, 0.8, 28), 350));
+$('#zout').addEventListener('click', () => flyTo(G.rot, clamp(G.k / 1.6, 0.8, 28), 350));
+$('#zfit').addEventListener('click', () => { setFollow(false); fitFlight(byId(selId)); });
+$('#zfollow').addEventListener('click', () => setFollow(!follow));
 
 /* ---------- selection & actions ---------- */
 function select(id, fromGlobe) {
@@ -1338,6 +1370,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { in
     findRelay().then(() => pump(true));
     setInterval(pump, 2000);
     setInterval(() => { if (showSamples) simTick(); invalidate(); }, 5000);
+    setInterval(() => { if (!document.hidden && allFlights().some(x => derive(x).phase === 'air')) { if (follow && !G.dragging && !G.flying) { const p = followPos(); if (p) G.rot = [-p[0], -p[1], 0]; } gDraw(); } }, 1000);
   }
   invalidate();
   gSize();
