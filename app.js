@@ -456,20 +456,24 @@ async function jobSched(f, st) {
   let leg = f.leg ? legs.find(l => l.o.icao === f.leg) : null;
   if (!leg) leg = legs.find(l => !l.arrR && !(l.arrE && l.arrE < now() - HR)) || legs[legs.length - 1];
   st.sched = leg;
+  st.dbg = st.dbg || {};
+  st.dbg.sched = { t: now(), status: leg.status || 'none', off: leg.depE, rwy: leg.depR, arr: leg.arrE || leg.arrS };
   st.legs = legs.length > 1 ? legs.map(l => ({ o: l.o.iata, d: l.d.iata, icao: l.o.icao })) : null;
   if (leg.loc && leg.loc.lat != null && (!st.live || now() - st.live.ts > 5 * MIN) && leg.loc.t && now() - leg.loc.t < 15 * MIN) {
     st.live = { lat: leg.loc.lat, lon: leg.loc.lon, alt: leg.loc.alt || 0, ground: !leg.loc.alt, gs: leg.loc.gs, trk: leg.loc.trk, vs: null, reg: leg.reg, type: null, hex: leg.hex, cs: leg.cs, ts: leg.loc.t, src: 'AeroDataBox' };
   }
 }
 async function jobLive(f, st) {
-  if (!liveWindow(f, st)) return 'skip';
+  st.dbg = st.dbg || {};
+  if (!liveWindow(f, st)) { st.dbg.live = { t: now(), skip: true }; return 'skip'; }
   const cs = ourCs(f, st);
-  let res = cs ? await adsb('cs', cs) : null, ac = bestAc(res && res.list);
+  let res = cs ? await adsb('cs', cs) : null, ac = bestAc(res && res.list), asked = cs;
   const hex = st.sched && st.sched.hex;
   if (!ac && hex && derive(f).depE && now() > derive(f).depE - 30 * MIN) {
-    res = await adsb('hex', hex); ac = bestAc(res.list);
+    res = await adsb('hex', hex); ac = bestAc(res.list); asked = cs + ' and Mode S ' + hex;
     if (ac && ac.flight && cs && String(ac.flight).trim().toUpperCase() !== cs) ac = null;
   }
+  st.dbg.live = { t: now(), q: asked, src: res && res.src, found: !!ac, age: ac ? Math.round(+(ac.seen_pos ?? ac.seen ?? 0)) : null, ground: ac ? ac.alt_baro === 'ground' : null, alt: ac && ac.alt_baro !== 'ground' ? +ac.alt_baro || null : null, reg: ac ? ac.r : null };
   if (!ac) { st.miss = now(); return; }
   const lv = normAc(ac, res.src);
   st.live = lv;
@@ -559,7 +563,10 @@ async function pump(force) {
         st.next[job] = now() + 5 * MIN;
         let res;
         try { res = await fn(f, st); st.err[job] = null; }
-        catch (e) { st.err[job] = e.noRelay ? 'no relay' : e.status ? 'HTTP ' + e.status : (e.name === 'AbortError' ? 'timed out' : 'unreachable'); }
+        catch (e) {
+          st.err[job] = e.noRelay ? 'no relay' : e.status ? 'HTTP ' + e.status : (e.name === 'AbortError' ? 'timed out' : 'unreachable');
+          if (job === 'live' || job === 'sched') { st.dbg = st.dbg || {}; st.dbg[job] = { t: now(), err: st.err[job] }; }
+        }
         if (!flights.includes(f)) break;
         st.next[job] = now() + interval(job, f, st, res);
         if (res !== 'skip') { watch(f); saveState(f); invalidate(); }
@@ -726,6 +733,28 @@ function endHTML(ap, side, D, f, st) {
     ${kv.length ? `<div class="kv">${kv.map(([k, v]) => `<span>${esc(k)} <b>${esc(v)}</b></span>`).join('')}</div>` : ''}
   </div>`;
 }
+const fmtS = ms => { try { return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(ms); } catch (e) { return fmtT(ms); } };
+function checkHTML(f, st, D) {
+  if (f.sample || mode !== 'live') return '';
+  const g = st.dbg || {}, T = now(), rows = [];
+  const ago = t => { const s = Math.max(0, Math.round((T - t) / 1000)); return s < 90 ? s + 's ago' : fmtDur(T - t) + ' ago'; };
+  const next = j => st.next[j] ? (st.next[j] > T ? 'next in ' + fmtDur(st.next[j] - T).replace('under a minute', Math.round((st.next[j] - T) / 1000) + 's') : 'due now') : '';
+  const L = g.live;
+  if (!relay) rows.push([T, 'Live feed: no relay on this link, so no live positions are requested.']);
+  else if (!L) rows.push([T, 'Live feed: not asked yet.']);
+  else if (L.err) rows.push([L.t, `Live feed: request failed (${L.err}). ${ago(L.t)}, ${next('live')}.`]);
+  else if (L.skip) rows.push([L.t, `Live feed: not polling, outside the tracking window (4 hours before departure to 2 hours after landing). ${next('live')}.`]);
+  else rows.push([L.t, `Live feed (${L.src || 'relay'}): asked for ${L.q}. ${L.found ? `Found${L.reg ? ' ' + L.reg : ''}, ${L.ground ? 'on the ground' : L.alt ? 'at ' + fAlt(L.alt) : 'airborne'}, position ${L.age}s old when sent.` : 'No aircraft with that call sign is being picked up right now.'} ${ago(L.t)}, ${next('live')}.`]);
+  const A = g.sched;
+  if (A && A.err) rows.push([A.t, `Airline data (AeroDataBox): request failed (${A.err}). ${ago(A.t)}, ${next('sched')}.`]);
+  else if (A) rows.push([A.t, `Airline data (AeroDataBox): status "${A.status}", ${A.off ? 'gate departure ' + fmtT(A.off) : 'no gate departure'}, ${A.rwy ? 'take-off ' + fmtT(A.rwy) : 'no take-off time yet'}. ${ago(A.t)}, ${next('sched')}.`]);
+  else if (!hasKey()) rows.push([T, 'Airline data: no AeroDataBox key, so no schedule or status is used.']);
+  if (D.live) rows.push([D.live.ts, `Telemetry shown is from ${D.live.src}, position time ${fmtS(D.live.ts)}.`]);
+  else if (D.est || D.lost) rows.push([T, 'The plane on the globe is an estimate (outline), not a live position.']);
+  return `<div class="card"><h3>Signal check</h3><p class="sub">What Contrail asked for and what came back. Updates pause while Contrail isn't on screen.</p>
+    <ul class="tl">${rows.map(([t, x]) => `<li><span class="t">${esc(fmtS(t))}</span><span>${esc(x)}</span></li>`).join('')}</ul>
+    <div style="margin-top:12px"><button class="btn" data-act="refresh" data-id="${esc(f.id)}">Check now</button></div></div>`;
+}
 function teleHTML(f, st, D) {
   const lv = D.live;
   if (!lv) {
@@ -856,7 +885,7 @@ function renderDetail() {
           <div class="btrk"><em style="left:0"></em><em style="left:100%"></em><span style="width:${Math.round((D.prog || 0) * 100)}%"></span>${['air', 'taxi'].includes(D.phase) ? `<svg viewBox="0 0 24 24" style="left:${(D.prog || 0) * 100}%"><path d="${PLANE_D}"/></svg>` : ''}</div>
           <div class="dist"><span>${D.fromO != null ? esc(fKm(D.fromO)) + ' flown' : D.total ? esc(fKm(D.total)) + ' total' : ''}</span><span>${D.left != null ? esc(fKm(D.left)) + ' to go' : ''}</span></div></div>
         ${endHTML(D.d, 'd', D, f, st)}</div>${legs}
-      <div class="cols"><div style="display:flex;flex-direction:column;gap:18px">${teleHTML(f, st, D)}${acHTML(f, st, D)}</div>
+      <div class="cols"><div style="display:flex;flex-direction:column;gap:18px">${teleHTML(f, st, D)}${checkHTML(f, st, D)}${acHTML(f, st, D)}</div>
         <div style="display:flex;flex-direction:column;gap:18px">${inbHTML(f, st, D)}${planHTML(f, st, D)}${timelineHTML(f, st, D)}</div></div>`;
   } else {
     html = `<div class="cols" style="margin-top:0"><div class="card"><h3>What Contrail tracks</h3><p class="sub">Live position, altitude and speed from volunteer ADS-B receivers, the route from an open database, and, with a free AeroDataBox key, the official schedule, delays, gates and baggage belts.</p></div>
@@ -1295,7 +1324,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { in
     if (!byId(selId)) selId = flights[0] ? flights[0].id : null;
     findRelay().then(() => pump(true));
     setInterval(pump, 2000);
-    setInterval(() => { if (showSamples) simTick(); invalidate(); }, 15000);
+    setInterval(() => { if (showSamples) simTick(); invalidate(); }, 5000);
   }
   invalidate();
   gSize();
