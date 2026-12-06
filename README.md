@@ -2,7 +2,7 @@
 
 A single-page web app that tracks your family's flights live, including the plane flying in to operate each one.
 
-**Live app:** https://optsipez.github.io/air-track/
+**Live app:** https://optsipez.github.io/Air-Track/
 
 ## What it does
 
