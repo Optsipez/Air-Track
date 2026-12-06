@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Contrail flight tracker</title>
+<meta name="description" content="Track your family's flights live, including the plane flying in to operate them.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Contrail">
+<meta name="theme-color" content="#101820">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=B612:wght@400;700&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm, exact, cockpit-grade — the tool you trust at 3am in an arrivals hall
+   IDEA: an enroute navigation chart with the family's boarding passes clipped beside it
+   PICTURE: a chart-styled globe: magenta great-circle courses, the night side, live aircraft and the inbound plane
+   COLOUR+TYPE: chart paper and ink, aeronautical magenta + chart blue; B612 (Airbus cockpit face) for codes and figures, Barlow for words
+   LAYOUT: globe dominant, passes column beside it, the selected flight's strip below; phone: bar, globe, passes, detail */
+:root{color-scheme:light dark;
+--bg:light-dark(#eef2f1,#0c1217);--panel:light-dark(#ffffff,#141c23);--panel2:light-dark(#f6f8f7,#18222a);
+--ink:light-dark(#101820,#e9eef2);--ink2:light-dark(#51606c,#9aa9b5);--line:light-dark(#d5ddda,#26323c);
+--mag:light-dark(#c2187a,#f0559f);--blue:light-dark(#1d5fa6,#69a7f2);--ok:light-dark(#11795a,#46c79a);--warn:light-dark(#b35309,#f2a541);--bad:light-dark(#b42318,#ff6b5f);
+--sea:light-dark(#dde8ec,#0a1117);--bar:#101820;--barink:#e9eef2}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+.fig,.num,.code,.t{font-family:B612,"Barlow",monospace;font-variant-numeric:tabular-nums}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--mag);outline-offset:2px}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);font-weight:600;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.btn.pri{background:var(--mag);border-color:var(--mag);color:#fff}
+.btn.ghost{background:transparent}
+.ico{width:44px;padding:0;justify-content:center}
+.ico svg,.btn svg{width:20px;height:20px;flex:none}
+.muted{color:var(--ink2)}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--bar);color:var(--barink);display:flex;align-items:center;gap:12px;padding:10px max(4vw,14px);padding-top:max(10px,env(safe-area-inset-top));padding-left:max(4vw,14px,env(safe-area-inset-left));padding-right:max(4vw,14px,env(safe-area-inset-right));flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;margin-right:auto}
+.brand svg{width:30px;height:30px}
+.brand h1{font:700 22px/1 B612,sans-serif;margin:0;letter-spacing:.01em}
+.feed{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:#b9c6d0;white-space:nowrap}
+.feed i{width:9px;height:9px;border-radius:50%;background:#7b8a96;flex:none}
+.feed.live i{background:#46c79a;box-shadow:0 0 0 0 rgba(70,199,154,.6);animation:pulse 2s infinite}
+.feed.demo i{background:#f0559f}
+.feed.err i{background:#ff6b5f}
+@keyframes pulse{70%{box-shadow:0 0 0 8px rgba(70,199,154,0)}100%{box-shadow:0 0 0 0 rgba(70,199,154,0)}}
+.top .btn{background:#1d2a35;border-color:#2b3a47;color:#e9eef2}
+.top .btn.pri{background:#c2187a;border-color:#c2187a}
+@media(max-width:600px){.feed{order:3;width:100%;font-size:13px}.brand h1{font-size:20px}.hs{display:none}.top{gap:8px}}
+.notice{background:light-dark(#fbe7f1,#2a1420);color:var(--ink);padding:10px max(4vw,14px);font-size:15px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.notice b{color:var(--mag)}
+</style>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="#dde8ec"/><path d="M5 20 Q16 2 27 20" fill="none" stroke="#c2187a" stroke-width="2.6" stroke-linecap="round"/><circle cx="5" cy="20" r="2.2" fill="#101820"/><circle cx="27" cy="20" r="2.2" fill="#101820"/></svg>
+    <h1>Contrail</h1>
+  </div>
+  <span class="feed" id="feed"><i></i><span id="feedTxt">Connecting…</span></span>
+  <button class="btn ico" id="refreshAll" aria-label="Refresh all flights"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
+  <button class="btn ico" id="openSet" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg></button>
+  <button class="btn pri" id="openAdd"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>Add<span class="hs"> flight</span></span></button>
+</header>
+<div class="notice" id="notice" hidden></div>
+
+<style>
+.deck{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(320px,1fr);max-width:1480px;margin:0 auto}
+.globe{position:relative;background:var(--sea);min-height:min(74vh,700px);touch-action:none;overflow:hidden}
+.globe canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
+.globe canvas:active{cursor:grabbing}
+.gctl{position:absolute;right:12px;bottom:12px;display:flex;flex-direction:column;gap:6px}
+.gctl button{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);display:grid;place-items:center;font:700 20px/1 B612,sans-serif}
+.gctl svg{width:20px;height:20px}
+.glabel{position:absolute;left:14px;top:12px;font-size:13px;color:var(--ink2);background:color-mix(in srgb,var(--panel) 82%,transparent);padding:4px 10px;border-radius:999px;pointer-events:none}
+.passes{padding:18px max(2vw,14px) 22px;display:flex;flex-direction:column;gap:12px;max-height:min(74vh,700px);overflow-y:auto}
+.ph{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.ph h2{font:600 20px/1.2 Barlow,sans-serif;margin:0}
+@media(max-width:900px){.deck{grid-template-columns:minmax(0,1fr)}.globe{min-height:50vh}.passes{max-height:none;overflow:visible}}
+@media(max-width:600px){.globe{min-height:46vh}}
+</style>
+<main class="deck">
+  <section class="globe" id="globeBox" aria-label="Globe showing tracked flights. Drag to rotate, pinch or scroll to zoom.">
+    <canvas id="globe"></canvas>
+    <span class="glabel" id="glabel">Drag to turn · pinch to zoom</span>
+    <div class="gctl">
+      <button id="zin" aria-label="Zoom in">+</button>
+      <button id="zout" aria-label="Zoom out">−</button>
+      <button id="zfit" aria-label="Fit selected flight"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    </div>
+  </section>
+
+<style>
+.pass{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden;transition:border-color .2s,box-shadow .2s}
+.pass.sel{border-color:var(--pc);box-shadow:0 0 0 2px color-mix(in srgb,var(--pc) 40%,transparent)}
+.pass.done{opacity:.72}
+.pass>button{all:unset;display:block;width:100%;box-sizing:border-box;padding:14px 16px 12px;cursor:pointer}
+.pass>button:focus-visible{outline:2px solid var(--mag);outline-offset:-3px;border-radius:16px}
+.prow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.who{display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:17px;margin-right:auto}
+.av{width:28px;height:28px;border-radius:50%;background:var(--pc);color:#fff;display:grid;place-items:center;font:700 13px/1 B612,sans-serif;flex:none}
+.fno{font:700 15px/1 B612,sans-serif;color:var(--ink2);white-space:nowrap}
+.pill{font-size:13px;font-weight:600;padding:3px 10px;border-radius:999px;white-space:nowrap;background:var(--panel2);color:var(--ink2);border:1px solid var(--line)}
+.pill.air{background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--blue);border-color:transparent}
+.pill.ok{background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok);border-color:transparent}
+.pill.warn{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn);border-color:transparent}
+.pill.bad{background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad);border-color:transparent}
+.route{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;margin:12px 0 10px}
+.ap b{display:block;font:700 30px/1 B612,sans-serif;letter-spacing:.02em}
+.ap small{display:block;font-size:13px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:9em}
+.ap.r{text-align:right}
+.ap.r small{margin-left:auto}
+.trk{position:relative;height:22px}
+.trk::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:2px dashed var(--line)}
+.trk span{position:absolute;left:0;top:calc(50% - 1px);height:2px;background:var(--pc);border-radius:2px}
+.trk svg{position:absolute;top:50%;width:22px;height:22px;transform:translate(-50%,-50%) rotate(90deg);fill:var(--pc)}
+.stub{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;border-top:1px dashed var(--line);padding-top:10px;position:relative}
+.stub::before,.stub::after{content:"";position:absolute;top:-9px;width:16px;height:16px;border-radius:50%;background:var(--bg);border:1px solid var(--line)}
+.stub::before{left:-25px}.stub::after{right:-25px}
+.big{font:700 17px/1.25 B612,sans-serif}
+.sub{font-size:14px;color:var(--ink2)}
+.inb{margin-top:8px;font-size:14px;display:flex;gap:8px;align-items:center;color:var(--ink2)}
+.inb i{width:8px;height:8px;border-radius:50%;flex:none;background:var(--ink2)}
+.inb.ok i{background:var(--ok)}.inb.warn i{background:var(--warn)}.inb.bad i{background:var(--bad)}
+.empty{background:var(--panel);border:1px dashed var(--line);border-radius:16px;padding:22px;text-align:center}
+.empty h3{margin:0 0 6px;font-size:19px}
+.empty p{margin:0 0 14px;color:var(--ink2)}
+</style>
+  <section class="passes" aria-label="Tracked flights">
+    <div class="ph"><h2>Who's flying</h2><span class="sub" id="count"></span></div>
+    <div id="passes" style="display:flex;flex-direction:column;gap:12px"></div>
+  </section>
+</main>
+
+<style>
+.detail{max-width:1480px;margin:0 auto;padding:clamp(18px,3vw,40px) max(4vw,14px) 32px}
+.dh{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.dh h2{font:700 clamp(26px,4vw,40px)/1.05 B612,sans-serif;margin:0;text-wrap:balance}
+.dh .who{font-size:18px;margin:0}
+.dh .acts{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.strip{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:clamp(16px,2.5vw,28px);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) minmax(0,1fr);gap:clamp(12px,2vw,28px);align-items:start}
+.end .code{font-size:clamp(40px,6vw,64px);font-weight:700;line-height:1;letter-spacing:.02em}
+.end .city{font-weight:600;font-size:17px;margin-top:4px}
+.end .apn{font-size:14px;color:var(--ink2)}
+.end.r{text-align:right}
+.tm{margin-top:12px}
+.tm .t{font-size:24px;font-weight:700}
+.tm s{color:var(--ink2);font-size:15px;margin-left:6px}
+.tm .lab{font-size:13px;color:var(--ink2)}
+.kv{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:14px}
+.end.r .kv{justify-content:flex-end}
+.kv b{font-family:B612,sans-serif}
+.mid{padding-top:12px;text-align:center}
+.mid .state{font:700 clamp(20px,2.6vw,28px)/1.15 B612,sans-serif;text-wrap:balance}
+.mid .sub{margin-top:4px}
+.btrk{position:relative;height:40px;margin:22px 4px 8px}
+.btrk::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:2px dashed var(--line)}
+.btrk span{position:absolute;left:0;top:calc(50% - 1.5px);height:3px;background:var(--pc);border-radius:3px}
+.btrk svg{position:absolute;top:50%;width:34px;height:34px;transform:translate(-50%,-50%) rotate(90deg);fill:var(--pc)}
+.btrk em{position:absolute;top:50%;width:10px;height:10px;border-radius:50%;background:var(--panel);border:2px solid var(--ink);transform:translate(-50%,-50%)}
+.dist{display:flex;justify-content:space-between;font-size:14px;color:var(--ink2);gap:8px}
+@media(max-width:700px){.strip{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.mid{grid-column:1/-1;grid-row:1;padding-top:0}.end .code{font-size:44px}}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;margin-top:18px}
+@media(max-width:900px){.cols{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:clamp(16px,2vw,24px)}
+.card h3{margin:0 0 4px;font-size:19px}
+.card>.sub{margin:0 0 14px}
+.tele{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:14px 18px}
+.tele div{border-top:1px solid var(--line);padding-top:8px}
+.tele small{display:block;font-size:13px;color:var(--ink2)}
+.tele b{font:700 22px/1.2 B612,sans-serif;white-space:nowrap}
+.tele b.alert{color:var(--bad)}
+.chain{display:grid;grid-template-columns:minmax(0,1fr);gap:0}
+.leg{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:var(--panel2)}
+.leg .prow b{font:700 18px/1 B612,sans-serif}
+.leg .mini{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;margin-top:8px;font:700 16px/1 B612,sans-serif}
+.leg .trk{height:18px}
+.leg .trk svg{width:18px;height:18px}
+.gap{display:flex;align-items:center;gap:12px;padding:10px 0 10px 20px;margin-left:14px;border-left:2px dashed var(--line)}
+.gap .big{font-size:16px}
+.verdict{margin-top:14px;padding:12px 14px;border-radius:12px;font-weight:600;background:var(--panel2);border:1px solid var(--line)}
+.verdict.ok{background:color-mix(in srgb,var(--ok) 12%,transparent);border-color:transparent}
+.verdict.warn{background:color-mix(in srgb,var(--warn) 14%,transparent);border-color:transparent}
+.verdict.bad{background:color-mix(in srgb,var(--bad) 12%,transparent);border-color:transparent}
+.verdict small{display:block;font-weight:400;color:var(--ink2);margin-top:4px;font-size:14px}
+.tl{list-style:none;margin:0;padding:0}
+.tl li{display:grid;grid-template-columns:5.2em minmax(0,1fr);gap:12px;padding:9px 0;border-top:1px solid var(--line)}
+.tl li:first-child{border-top:0}
+.tl .t{font-weight:700;white-space:nowrap}
+.tl .fut{color:var(--ink2)}
+.acft{display:flex;gap:14px;align-items:center}
+.acft img{width:120px;height:80px;object-fit:cover;border-radius:10px;background:var(--panel2);flex:none}
+.plan{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.plan div{background:var(--panel2);border-radius:12px;padding:12px 14px}
+.plan small{display:block;color:var(--ink2);font-size:13px}
+.plan b{font:700 24px/1.2 B612,sans-serif}
+.foot{max-width:1480px;margin:0 auto;padding:20px max(4vw,14px) max(28px,env(safe-area-inset-bottom));font-size:13px;color:var(--ink2);border-top:1px solid var(--line)}
+.foot a{color:inherit}
+</style>
+<section class="detail" id="detail" aria-live="polite"></section>
+<footer class="foot" id="foot">
+  Live positions from <a href="https://airplanes.live" target="_blank" rel="noopener">airplanes.live</a>, <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a> and <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL 1.0) · routes and aircraft from <a href="https://www.adsbdb.com" target="_blank" rel="noopener">adsbdb</a> · schedules, gates and inbound legs from <a href="https://aerodatabox.com" target="_blank" rel="noopener">AeroDataBox</a> with your own key · map from Natural Earth.
+  Pickup times, turnaround risk and ETAs without a schedule are Contrail's estimates, not airline information. Always confirm with the airline.
+</footer>
+
+<style>
+dialog{border:0;border-radius:20px;padding:0;background:var(--panel);color:var(--ink);width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 24px);box-shadow:0 30px 80px rgba(0,0,0,.35)}
+dialog::backdrop{background:rgba(8,12,16,.55)}
+dialog form{padding:22px clamp(16px,3vw,28px) 20px;display:flex;flex-direction:column;gap:14px}
+dialog h2{margin:0;font:700 24px/1.1 B612,sans-serif}
+label.f{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:15px}
+label.f small{font-weight:400;color:var(--ink2);font-size:13px}
+.in{min-height:46px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);padding:0 12px;font-size:16px;width:100%}
+.in.code{font-family:B612,sans-serif;text-transform:uppercase;font-size:18px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+@media(max-width:420px){.two{grid-template-columns:minmax(0,1fr)}}
+.sw{display:flex;gap:10px;flex-wrap:wrap}
+.sw label{position:relative}
+.sw input{position:absolute;opacity:0;inset:0;margin:0}
+.sw span{display:block;width:36px;height:36px;border-radius:50%;background:var(--c);border:3px solid var(--panel);box-shadow:0 0 0 1px var(--line)}
+.sw input:checked+span{box-shadow:0 0 0 3px var(--c)}
+.sw input:focus-visible+span{outline:2px solid var(--ink);outline-offset:3px}
+.dact{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px}
+.err{color:var(--bad);font-size:14px;min-height:1.2em;margin:0}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg label{flex:1;position:relative}
+.seg input{position:absolute;opacity:0}
+.seg span{display:flex;min-height:44px;align-items:center;justify-content:center;padding:0 10px;font-weight:600}
+.seg input:checked+span{background:var(--ink);color:var(--panel)}
+.seg input:focus-visible+span{outline:2px solid var(--mag);outline-offset:-2px}
+.hr{border-top:1px solid var(--line);margin:4px 0}
+.note{font-size:14px;color:var(--ink2);margin:0}
+.toasts{position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;z-index:20;width:min(460px,calc(100vw - 24px));pointer-events:none}
+.toast{background:var(--bar);color:var(--barink);border-radius:12px;padding:12px 16px;font-size:15px;box-shadow:0 12px 30px rgba(0,0,0,.3);animation:tin .25s ease-out}
+.toast b{color:#f58cc0}
+@keyframes tin{from{transform:translateY(10px);opacity:0}}
+</style>
+<dialog id="addDlg">
+  <form id="addForm" novalidate>
+    <h2 id="addTitle">Add a flight</h2>
+    <div class="two">
+      <label class="f">Who's flying<input class="in" id="fWho" list="whoList" maxlength="24" placeholder="Mom" autocomplete="off" required></label>
+      <label class="f">Flight number<input class="in code" id="fNum" maxlength="9" placeholder="EK 500" autocomplete="off" autocapitalize="characters" required></label>
+    </div>
+    <datalist id="whoList"></datalist>
+    <div class="two">
+      <label class="f">Date<input class="in" id="fDate" type="date" required></label>
+      <label class="f">Departure time <small>Optional. Your phone's time zone. Not needed with an API key.</small><input class="in" id="fTime" type="time"></label>
+    </div>
+    <label class="f">Aircraft tail number <small>Optional, like A6-EOB. Lets Contrail find the plane flying in before yours without an API key. Your airline app or Flightradar24 shows it on the day.</small><input class="in code" id="fTail" maxlength="10" placeholder="A6-EOB" autocomplete="off" autocapitalize="characters"></label>
+    <div class="f" style="display:flex;flex-direction:column;gap:6px;font-weight:600">Colour<div class="sw" id="fColor"></div></div>
+    <p class="err" id="addErr" role="alert"></p>
+    <div class="dact">
+      <button type="button" class="btn ghost" data-close>Cancel</button>
+      <button type="submit" class="btn pri" id="addSubmit">Track flight</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="setDlg">
+  <form id="setForm" novalidate>
+    <h2>Settings</h2>
+    <p class="note" id="setDemoNote" hidden>You're in the preview, which can't reach flight data. These settings take effect on your live link.</p>
+    <label class="f">AeroDataBox API key <small>Optional. Unlocks schedules, delays, terminals, gates, baggage belts and the plane flying in to operate each flight, hours before departure. The key stays in this browser only.</small><input class="in" id="sKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste key"></label>
+    <div class="two">
+      <label class="f">Key from<select class="in" id="sProv"><option value="rapid">RapidAPI</option><option value="market">API.market</option></select></label>
+      <label class="f">Monthly unit budget<input class="in" id="sBudget" type="number" min="10" step="10" inputmode="numeric"></label>
+    </div>
+    <p class="note" id="sUnits"></p>
+    <div><button type="button" class="btn" id="sTest">Test key</button> <span class="note" id="sTestOut" style="margin-left:6px"></span></div>
+    <div class="hr"></div>
+    <div class="two">
+      <div class="f" style="display:flex;flex-direction:column;gap:6px;font-weight:600">Altitude<div class="seg"><label><input type="radio" name="alt" value="ft"><span>Feet</span></label><label><input type="radio" name="alt" value="m"><span>Metres</span></label></div></div>
+      <div class="f" style="display:flex;flex-direction:column;gap:6px;font-weight:600">Speed<div class="seg"><label><input type="radio" name="spd" value="kt"><span>Knots</span></label><label><input type="radio" name="spd" value="kmh"><span>km/h</span></label></div></div>
+    </div>
+    <div class="hr"></div>
+    <div class="two">
+      <label class="f">Home airport<input class="in code" id="sHome" maxlength="3" placeholder="DXB"></label>
+      <label class="f">Drive to airport (min)<input class="in" id="sDrive" type="number" min="0" max="300" inputmode="numeric"></label>
+    </div>
+    <div class="two">
+      <label class="f">Arrive before departure (min)<input class="in" id="sEarly" type="number" min="0" max="400" inputmode="numeric"></label>
+      <label class="f">Landing to arrivals hall (min)<input class="in" id="sExit" type="number" min="0" max="240" inputmode="numeric"></label>
+    </div>
+    <div class="hr"></div>
+    <div><button type="button" class="btn" id="sAlerts">Turn on alerts</button> <span class="note" id="sAlertsOut" style="margin-left:6px"></span></div>
+    <p class="note">Alerts for take-off, landing, delays, gate changes and the inbound plane fire while Contrail is open. On iPhone, add it to your Home Screen first (Share, then Add to Home Screen).</p>
+    <div class="hr"></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn" id="sShare">Copy family link</button><button type="button" class="btn ghost" id="sClear">Remove all flights</button></div>
+    <p class="note" id="sShareOut">The link carries your flight list (not your key), so family can open the same board.</p>
+    <div class="dact"><button type="button" class="btn ghost" data-close>Close</button><button type="submit" class="btn pri">Save</button></div>
+  </form>
+</dialog>
+
+<dialog id="impDlg">
+  <form id="impForm">
+    <h2>Shared flights</h2>
+    <p class="note" id="impTxt"></p>
+    <div class="dact"><button type="button" class="btn ghost" data-close>Not now</button><button type="submit" class="btn pri">Add them</button></div>
+  </form>
+</dialog>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+<script src="world.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
