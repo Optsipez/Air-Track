@@ -680,7 +680,7 @@ function endHTML(ap, side, D, f, st) {
   let label, main, sched, kv = [];
   if (dep) {
     main = D.depE; sched = D.depS && D.depE && Math.abs(D.depE - D.depS) >= 5 * MIN ? D.depS : null;
-    label = s.depR || (D.depE && D.depE < T && !['sched', 'delayed', 'boarding', 'gate', 'checkin'].includes(D.phase)) ? 'Departed' : 'Departs';
+    label = s.depR || ['air', 'landed', 'past', 'diverted'].includes(D.phase) || (D.depE && D.depE < T && !['sched', 'delayed', 'boarding', 'gate', 'checkin'].includes(D.phase)) ? 'Departed' : 'Departs';
     if (s.termO) kv.push(['Terminal', s.termO]); if (s.gateO) kv.push(['Gate', s.gateO]); if (s.desk) kv.push(['Check-in', s.desk]);
   } else {
     main = D.landedAt && ['landed', 'past'].includes(D.phase) ? D.landedAt : D.eta; sched = D.arrS && main && Math.abs(main - D.arrS) >= 5 * MIN ? D.arrS : null;
