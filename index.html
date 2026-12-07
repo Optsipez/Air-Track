@@ -295,6 +295,7 @@ select.in option{background:#111722}
 .seg input:checked+span{background:linear-gradient(135deg,#f4dfa6,#c99d4c);color:#1a1307}
 .seg input:focus-visible+span{outline:2px solid var(--gold);outline-offset:-2px}
 .hr{border-top:1px solid var(--line);margin:4px 0}
+.sec{margin:0;font:400 24px/1.1 "Instrument Serif",Georgia,serif;color:var(--gold)}
 .note{font-size:14px;color:var(--ink2);margin:0}
 .toasts{position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;z-index:30;width:min(460px,calc(100vw - 24px));pointer-events:none}
 .toast{background:rgba(14,19,29,.92);border:1px solid rgba(230,198,127,.3);color:var(--ink);border-radius:14px;padding:12px 16px;font-size:15px;box-shadow:0 16px 40px rgba(0,0,0,.5);animation:tin .3s ease-out;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
@@ -328,6 +329,12 @@ select.in option{background:#111722}
     <p class="note" id="setDemoNote" hidden>You're in the preview, which can't reach flight data. These settings take effect on your live link.</p>
     <label class="f">Live relay URL <small>Needed for live positions on a link that has no relay of its own, like GitHub Pages. Paste your Vercel link or Cloudflare Worker address. Leave it empty on your Vercel link.</small><input class="in" id="sRelay" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://air-track.vercel.app"></label>
     <p class="note" id="sRelayOut"></p>
+    <div class="hr"></div>
+    <h3 class="sec">Accurate tracking</h3>
+    <p class="note">The free feeds lose planes over the sea and where few people run receivers. Add either key for Flightradar24's or FlightAware's coverage and arrival estimates. Keys stay in this browser, or set them once on your Vercel project (FR24_KEY, FA_KEY) for every family phone.</p>
+    <label class="f">Flightradar24 API token <small>Explorer plan, $9 a month for 30,000 credits. Contrail checks about every 45 seconds while a flight is airborne, roughly 2,000 credits for a 3-hour flight.</small><input class="in" id="sFr24" type="password" autocomplete="off" spellcheck="false" placeholder="Paste token"></label>
+    <label class="f">FlightAware AeroAPI key <small>Personal tier, first $5 of use each month free. Positions every 2 minutes in the air, including FlightAware's projection along the filed route when no receiver hears the plane: about $1 for a 3-hour flight. Contrail stops at $5 a month.</small><input class="in" id="sFa" type="password" autocomplete="off" spellcheck="false" placeholder="Paste key"></label>
+    <p class="note" id="sProOut"></p>
     <div class="hr"></div>
     <label class="f">AeroDataBox API key <small>Optional. Unlocks schedules, delays, terminals, gates, baggage belts and the plane flying in to operate each flight, hours before departure. The key stays in this browser only.</small><input class="in" id="sKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste key"></label>
     <div class="two">

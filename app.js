@@ -92,7 +92,7 @@ const PLANE_D = 'M12 2c.8 0 1.4.9 1.4 2v5.2l7.6 4.5v1.9l-7.6-2.3v4.4l2.2 1.7V21L
 const PLANE_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PLANE_D}"/></svg>`;
 
 /* ---------- settings & flights ---------- */
-const settings = Object.assign({ key: '', prov: 'rapid', budget: 400, alt: 'ft', spd: 'kt', home: 'DXB', drive: 30, early: 180, exit: 45, alerts: false }, store.get('settings', {}));
+const settings = Object.assign({ key: '', fr24: '', fa: '', faBudget: 5, prov: 'rapid', budget: 400, alt: 'ft', spd: 'kt', home: 'DXB', drive: 30, early: 180, exit: 45, alerts: false }, store.get('settings', {}));
 let flights = store.get('flights', []);
 const S = {};
 let selId = store.get('sel', null);
@@ -114,8 +114,8 @@ function loadState(f) {
 function saveState(f) {
   if (f.sample) return;
   const st = S[f.id]; if (!st) return;
-  const { route, sched, inb, ac, events, trail, prev, flags, landedAt, air, live, legs } = st;
-  store.set('st.' + f.id, { route, sched, inb, ac, events: events.slice(0, 30), trail: trail.slice(-240), prev, flags, landedAt, air, live, legs });
+  const { route, sched, inb, ac, events, trail, prev, flags, landedAt, air, live, legs, plan, fa, etaPro } = st;
+  store.set('st.' + f.id, { route, sched, inb, ac, events: events.slice(0, 30), trail: trail.slice(-240), prev, flags, landedAt, air, live, legs, plan, fa, etaPro });
 }
 const saveFlights = () => store.set('flights', flights);
 const allFlights = () => (showSamples ? demoList : []).concat(flights);
@@ -163,13 +163,76 @@ function relayCandidates() {
 async function findRelay() {
   relay = null;
   for (const b of relayCandidates()) {
-    try { const j = await getJSON(b + '?ping=1', {}, 8000); if (j && j.relay === 'contrail') { relay = { base: b, adb: !!j.adb }; break; } }
+    try { const j = await getJSON(b + '?ping=1', {}, 8000); if (j && j.relay === 'contrail') { relay = { base: b, adb: !!j.adb, fr24: !!j.fr24, fa: !!j.fa }; break; } }
     catch (e) { /* try the next one */ }
   }
   relayChecked = true; invalidate();
   return relay;
 }
 const hasKey = () => !!settings.key || !!(relay && relay.adb);
+const hasFR24 = () => !!relay && (!!settings.fr24 || !!relay.fr24);
+const hasFA = () => !!relay && (!!settings.fa || !!relay.fa);
+let faSpend = store.get('faSpend', { m: '', usd: 0 });
+const faUsed = () => faSpend.m === todayStr().slice(0, 7) ? faSpend.usd : 0;
+async function fr24Live(by, q) {
+  const h = {}; if (settings.fr24) h['x-fr24-key'] = settings.fr24;
+  const j = await getJSON(`${relay.base}?fr24=${by}&q=${encodeURIComponent(q)}`, { headers: h }, 15000);
+  return (j && (Array.isArray(j) ? j : j.data)) || [];
+}
+async function faGet(path, usd) {
+  const m = todayStr().slice(0, 7); if (faSpend.m !== m) faSpend = { m, usd: 0 };
+  faSpend.usd = +(faSpend.usd + usd).toFixed(3); store.set('faSpend', faSpend);
+  const h = {}; if (settings.fa) h['x-fa-key'] = settings.fa;
+  return getJSON(`${relay.base}?fa=${encodeURIComponent(path)}`, { headers: h }, 20000);
+}
+function normFR24(a) {
+  if (!a || a.lat == null) return null;
+  const src = String(a.source || '').toUpperCase(), t = Date.parse(a.timestamp), gs = a.gspeed != null ? +a.gspeed : null, alt = +a.alt || 0;
+  return { lat: +a.lat, lon: +a.lon, alt, ground: alt <= 0 && (gs || 0) < 60, gs, trk: a.track != null && +a.track !== 0 ? +a.track : null, vs: a.vspeed != null ? +a.vspeed : null,
+    sq: a.squawk || null, reg: a.reg || null, type: a.type || null, hex: a.hex || null, cs: String(a.callsign || '').toUpperCase(), ts: isNaN(t) ? now() : t,
+    src: 'Flightradar24' + (src ? ' · ' + (src === 'ADSB' ? 'ADS-B' : src.toLowerCase()) : ''), estimated: /EST/.test(src), eta: a.eta ? Date.parse(a.eta) || null : null, pro: true };
+}
+const FA_UT = { A: 'ADS-B', M: 'MLAT', Z: 'radar', O: 'oceanic report', D: 'datalink', X: 'airport surface', S: 'space-based ADS-B', P: 'projected along filed route' };
+function normFA(p) {
+  if (!p || p.latitude == null) return null;
+  const t = Date.parse(p.timestamp), alt = (+p.altitude || 0) * 100;
+  return { lat: +p.latitude, lon: +p.longitude, alt, ground: p.update_type === 'X' || (alt <= 0 && (+p.groundspeed || 0) < 60), gs: p.groundspeed != null ? +p.groundspeed : null, trk: p.heading != null ? +p.heading : null,
+    vs: p.altitude_change === 'C' ? 1500 : p.altitude_change === 'D' ? -1500 : 0, vsApprox: true, sq: null, reg: null, type: null, hex: null, cs: '', ts: isNaN(t) ? now() : t,
+    src: 'FlightAware · ' + (FA_UT[p.update_type] || 'position'), estimated: p.update_type === 'P', pro: true };
+}
+const pairs = w => { const out = []; for (let i = 0; i + 1 < w.length; i += 2) if (isFinite(w[i]) && isFinite(w[i + 1])) out.push([+(+w[i + 1]).toFixed(3), +(+w[i]).toFixed(3)]); return out; };
+/* Walk along a planned route from a position: returns [lon, lat] after km more */
+function alongPlan(plan, from, km) {
+  let best = 0, bd = Infinity;
+  for (let i = 0; i < plan.length; i++) { const dd = d3.geoDistance(plan[i], from); if (dd < bd) { bd = dd; best = i; } }
+  let i = best, pos = from;
+  if (i + 1 < plan.length && d3.geoDistance(from, plan[i + 1]) < d3.geoDistance(plan[i], plan[i + 1])) i++;
+  let left = km;
+  while (i < plan.length && left > 0) {
+    const seg = d3.geoDistance(pos, plan[i]) * R_KM;
+    if (seg >= left) return d3.geoInterpolate(pos, plan[i])(left / Math.max(seg, 0.001));
+    left -= seg; pos = plan[i]; i++;
+  }
+  return pos;
+}
+function planLeft(plan, from) {
+  let best = 0, bd = Infinity;
+  for (let i = 0; i < plan.length; i++) { const dd = d3.geoDistance(plan[i], from); if (dd < bd) { bd = dd; best = i; } }
+  let i = best;
+  if (i + 1 < plan.length && d3.geoDistance(from, plan[i + 1]) < d3.geoDistance(plan[i], plan[i + 1])) i++;
+  let km = 0, pos = from;
+  for (; i < plan.length; i++) { km += d3.geoDistance(pos, plan[i]) * R_KM; pos = plan[i]; }
+  return { km, from: Math.min(i, plan.length) };
+}
+function applyLive(f, st, lv) {
+  if (!lv) return false;
+  if (st.live && st.live.ts > lv.ts + 5000 && !st.live.estimated && lv.estimated) return false; // keep a newer real fix
+  st.live = lv;
+  if (!lv.ground && lv.alt > 500) st.air = st.air || { dep: lv.ts };
+  const last = st.trail[st.trail.length - 1];
+  if (!lv.ground && !lv.estimated && (!last || Math.abs(last[0] - lv.lon) + Math.abs(last[1] - lv.lat) > 0.02)) st.trail.push([+lv.lon.toFixed(3), +lv.lat.toFixed(3)]);
+  return true;
+}
 async function adsb(kind, val) {
   if (!relay) { const e = new Error('no relay'); e.noRelay = true; throw e; }
   const wait = lastAdsb + 700 - now();
@@ -399,6 +462,29 @@ function derive(f) {
       } else { D.phase = 'past'; D.prog = 1; D.eta = eta; }
     }
   }
+  const plan = st.plan && st.plan.length > 2 ? st.plan : null;
+  if (plan && D.live && !D.live.ground && D.live.drAge > 30e3 && D.live.gs > 100) {
+    // Between fixes or after losing the signal: move along the airline's filed route, not a straight line
+    const p = alongPlan(plan, [D.live.fixLon ?? D.live.lon, D.live.fixLat ?? D.live.lat], D.live.gs * 1.852 * D.live.drAge / HR);
+    D.live = Object.assign({}, D.live, { lon: p[0], lat: p[1] });
+  }
+  if (plan && D.lost && st.live && !st.live.ground && D.has) {
+    const fx = st.live, kt = Math.max(fx.gs || 0, 430);
+    D.estPos = alongPlan(plan, [fx.lon, fx.lat], kt * 1.852 * (T - fx.ts) / HR);
+  }
+  if (plan && D.phase === 'air' && D.has) {
+    const here = D.live ? [D.live.lon, D.live.lat] : D.estPos;
+    if (here) {
+      const pl = planLeft(plan, here); D.left = pl.km + gcKm({ lon: plan[plan.length - 1][0], lat: plan[plan.length - 1][1] }, D.d);
+      D.planFrom = pl.from;
+      if (!(st.etaPro && T - st.etaPro.at < 20 * MIN) && !(s && s.arrR)) {
+        const gs = D.live && D.live.gs >= 350 ? D.live.gs : 455;
+        D.eta = T + D.left / (gs * 1.852) * HR + (D.left > 150 ? 10 : 4) * MIN; D.etaSrc = 'route'; D.etaLo = D.etaHi = null;
+      }
+    }
+  }
+  if (st.etaPro && T - st.etaPro.at < 20 * MIN && ['air', 'taxi', 'hold'].includes(D.phase) && !(s && s.arrR) && st.etaPro.t > T - 30 * MIN) { D.eta = st.etaPro.t; D.etaSrc = st.etaPro.src; D.etaLo = D.etaHi = null; }
+  D.plan = plan;
   if (D.phase === 'landed' && !st.landedAt) st.landedAt = (s && s.arrR) || (D.live && D.live.ts) || T;
   if (D.phase === 'air' && D.live) { st.air = st.air || { dep: (s && s.depR) || T }; st.air.eta = D.eta; }
   if (f.date > addDays(t, 1) && !['air', 'taxi', 'landed', 'canceled'].includes(D.phase)) D.phase = 'future';
@@ -458,6 +544,7 @@ function subline(f, D) {
   if (D.phase === 'air' && lv) {
     const v = lv.vs || 0, st = v > 400 ? 'Climbing' : v < -400 ? 'Descending' : lv.alt > 18000 ? 'Cruising' : 'Level';
     if (lv.drAge > 2 * MIN) return `Last fix ${fmtDur(lv.drAge)} ago · moving by estimate`;
+    if (lv.estimated) return `Estimated position · ${fAlt(lv.alt)} · ${fSpd(lv.gs)}`;
     return `${st} at ${fAlt(lv.alt)} · ${fSpd(lv.gs)}`;
   }
   if (D.phase === 'air' && D.lost) return 'Out of receiver range, position estimated';
@@ -508,9 +595,51 @@ async function jobSched(f, st) {
     st.live = { lat: leg.loc.lat, lon: leg.loc.lon, alt: leg.loc.alt || 0, ground: !leg.loc.alt, gs: leg.loc.gs, trk: leg.loc.trk, vs: null, reg: leg.reg, type: null, hex: leg.hex, cs: leg.cs, ts: leg.loc.t, src: 'AeroDataBox' };
   }
 }
+async function jobPro(f, st) {
+  if (!relay || (!hasFR24() && !hasFA())) return 'skip';
+  st.dbg = st.dbg || {};
+  if (!liveWindow(f, st)) return 'skip';
+  const cs = ourCs(f, st), D0 = derive(f);
+  if (hasFR24()) {
+    let list = cs ? await fr24Live('callsigns', cs) : [];
+    if (!list.length && f.iata) list = await fr24Live('flights', f.iata);
+    const a = list.find(x => x && x.lat != null);
+    const lv = normFR24(a);
+    st.dbg.pro = { t: now(), src: 'Flightradar24', q: cs || f.iata, found: !!lv, age: lv ? Math.round((now() - lv.ts) / 1000) : null, kind: lv ? lv.src.replace('Flightradar24 · ', '') : null };
+    if (lv) { applyLive(f, st, lv); if (lv.eta) st.etaPro = { t: lv.eta, src: 'Flightradar24', at: now() }; st.proAt = now(); return; }
+    if (!hasFA()) return;
+  }
+  if (hasFA()) {
+    if (faUsed() >= (+settings.faBudget || 5)) { st.dbg.pro = { t: now(), src: 'FlightAware', err: 'monthly budget reached' }; return 'skip'; }
+    if (!st.fa || !st.fa.id || now() - st.fa.at > 10 * MIN) {
+      const j = await faGet('/flights/' + (cs || f.iata), 0.005);
+      const list = ((j && j.flights) || []).filter(x => x && x.fa_flight_id);
+      const tgt = D0.depE || now();
+      const ts = x => Date.parse(x.actual_off || x.estimated_off || x.scheduled_off || x.scheduled_out || '') || 0;
+      const fl = list.find(x => x.actual_off && !x.actual_on) || list.slice().sort((a, b) => Math.abs(ts(a) - tgt) - Math.abs(ts(b) - tgt))[0];
+      if (fl) {
+        st.fa = { id: fl.fa_flight_id, at: now(), status: fl.status || '', on: Date.parse(fl.estimated_on || fl.scheduled_on || '') || null, off: Date.parse(fl.actual_off || '') || null, landed: Date.parse(fl.actual_on || '') || null, prog: fl.progress_percent ?? null };
+        if (st.fa.on && fl.actual_off && !fl.actual_on) st.etaPro = { t: st.fa.on, src: 'FlightAware', at: now() };
+        if (st.fa.off && st.sched && !st.sched.depR) st.sched.depR = st.fa.off;
+        if (st.fa.landed && !st.landedAt) st.landedAt = st.fa.landed;
+      }
+    }
+    const flying = (st.fa && st.fa.off && !st.fa.landed) || ['air', 'taxi', 'hold'].includes(D0.phase);
+    const freeFresh = st.live && !st.live.pro && now() - st.live.ts < 90e3;
+    if (st.fa && st.fa.id && flying && (!freeFresh || !st.plan)) {
+      const p = await faGet('/flights/' + st.fa.id + '/position', 0.01);
+      const lv = normFA(p && p.last_position);
+      if (p && Array.isArray(p.waypoints) && p.waypoints.length >= 4) st.plan = pairs(p.waypoints);
+      st.dbg.pro = { t: now(), src: 'FlightAware', q: st.fa.id, found: !!lv, age: lv ? Math.round((now() - lv.ts) / 1000) : null, kind: lv ? lv.src.replace('FlightAware · ', '') : null };
+      if (lv && (!freeFresh || lv.ts > st.live.ts)) applyLive(f, st, lv);
+      st.proAt = now();
+    } else st.dbg.pro = { t: now(), src: 'FlightAware', q: cs, found: false, idle: true };
+  }
+}
 async function jobLive(f, st) {
   st.dbg = st.dbg || {};
   if (!liveWindow(f, st)) { st.dbg.live = { t: now(), skip: true }; return 'skip'; }
+  if (st.live && st.live.pro && !st.live.estimated && now() - st.live.ts < 75e3) return 'skip';
   const cs = ourCs(f, st);
   let res = cs ? await adsb('cs', cs) : null, ac = bestAc(res && res.list), asked = cs;
   const hex = st.sched && st.sched.hex;
@@ -521,10 +650,8 @@ async function jobLive(f, st) {
   st.dbg.live = { t: now(), q: asked, src: res && res.src, found: !!ac, age: ac ? Math.round(+(ac.seen_pos ?? ac.seen ?? 0)) : null, ground: ac ? ac.alt_baro === 'ground' : null, alt: ac && ac.alt_baro !== 'ground' ? +ac.alt_baro || null : null, reg: ac ? ac.r : null };
   if (!ac) { st.miss = now(); return; }
   const lv = normAc(ac, res.src);
-  st.live = lv;
-  if (!lv.ground && lv.alt > 500) st.air = st.air || { dep: lv.ts };
-  const last = st.trail[st.trail.length - 1];
-  if (!lv.ground && (!last || Math.abs(last[0] - lv.lon) + Math.abs(last[1] - lv.lat) > 0.02)) st.trail.push([+lv.lon.toFixed(3), +lv.lat.toFixed(3)]);
+  if (st.live && st.live.ts > lv.ts && !st.live.estimated) return;
+  applyLive(f, st, lv);
   if (!st.route && !st.sched && lv.cs && lv.cs !== cs) { const r = await lookupRoute(lv.cs); if (r) st.route = r; }
 }
 async function jobAircraft(f, st) {
@@ -568,7 +695,7 @@ async function jobInbound(f, st) {
   else if (rt && rt.d && rt.d.icao === o.icao) st.inb = { num: rt.csIata || lv.cs, cs: lv.cs, reg, route: rt, live: lv, at: now() };
   else st.inb = { reg, elsewhere: true, live: lv, route: rt, cs: lv.cs, at: now() };
 }
-const JOBS = [['route', jobRoute], ['sched', jobSched], ['live', jobLive], ['aircraft', jobAircraft], ['inbound', jobInbound]];
+const JOBS = [['route', jobRoute], ['sched', jobSched], ['pro', jobPro], ['live', jobLive], ['aircraft', jobAircraft], ['inbound', jobInbound]];
 function interval(job, f, st, res) {
   const D = derive(f), T = now(), soon = D.depE ? D.depE - T : null;
   const done = ['landed', 'past', 'canceled'].includes(D.phase);
@@ -583,7 +710,7 @@ function interval(job, f, st, res) {
       if (soon != null && soon < 24 * HR) return 30 * MIN;
       return 4 * HR;
     case 'live':
-      if (res === 'skip') return 10 * MIN;
+      if (res === 'skip') return st.live && st.live.pro ? 30e3 : 10 * MIN;
       if (D.phase === 'air' || D.phase === 'taxi' || D.phase === 'hold') return 30e3;
       if (D.late >= 1) return 60e3;
       if (D.phase === 'landed') return 4 * MIN;
@@ -591,6 +718,12 @@ function interval(job, f, st, res) {
       if (soon != null && soon > 3 * HR) return 10 * MIN;
       return 90e3;
     case 'aircraft': return st.ac ? 24 * HR : 2 * MIN;
+    case 'pro': {
+      if (res === 'skip') return 5 * MIN;
+      const fly = ['air', 'taxi', 'hold'].includes(D.phase);
+      if (hasFR24()) return fly ? 45e3 : D.phase === 'landed' ? 5 * MIN : (soon != null && soon < HR) ? 3 * MIN : 15 * MIN;
+      return fly ? 2 * MIN : (soon != null && soon < HR) ? 10 * MIN : 30 * MIN;
+    }
     case 'inbound':
       if (res === 'skip') return 3 * MIN;
       return soon != null && soon > 6 * HR ? 15 * MIN : 2 * MIN;
@@ -767,7 +900,7 @@ function endHTML(ap, side, D, f, st) {
     if (s.termO) kv.push(['Terminal', s.termO]); if (s.gateO) kv.push(['Gate', s.gateO]); if (s.desk) kv.push(['Check-in', s.desk]);
   } else {
     main = D.landedAt && ['landed', 'past'].includes(D.phase) ? D.landedAt : D.eta; sched = D.arrS && main && Math.abs(main - D.arrS) >= 5 * MIN ? D.arrS : null;
-    label = ['landed', 'past'].includes(D.phase) ? 'Landed' : D.etaSrc === 'blend' ? 'Estimated landing' : D.etaSrc === 'distance' ? 'Estimated landing (direct route)' : D.etaSrc === 'schedule' ? 'Estimated arrival (adjusted for delay)' : (s.arrE || s.arrS) ? 'Arrives' : 'Estimated arrival';
+    label = ['landed', 'past'].includes(D.phase) ? 'Landed' : D.etaSrc === 'Flightradar24' || D.etaSrc === 'FlightAware' ? 'Arrives (' + D.etaSrc + ' estimate)' : D.etaSrc === 'route' ? 'Estimated landing (filed route)' : D.etaSrc === 'blend' ? 'Estimated landing' : D.etaSrc === 'distance' ? 'Estimated landing (direct route)' : D.etaSrc === 'schedule' ? 'Estimated arrival (adjusted for delay)' : (s.arrE || s.arrS) ? 'Arrives' : 'Estimated arrival';
     if (D.etaSrc === 'blend' && D.etaLo && D.etaHi && !['landed', 'past'].includes(D.phase)) kv.push(['Likely between', fmtT(D.etaLo) + ' and ' + fmtT(D.etaHi)]);
     if (s.termD) kv.push(['Terminal', s.termD]); if (s.gateD) kv.push(['Gate', s.gateD]); if (s.belt) kv.push(['Bags', 'belt ' + s.belt]);
   }
@@ -792,6 +925,12 @@ function checkHTML(f, st, D) {
   else if (L.err) rows.push([L.t, `Live feed: request failed (${L.err}). ${ago(L.t)}, ${next('live')}.`]);
   else if (L.skip) rows.push([L.t, `Live feed: not polling, outside the tracking window (4 hours before departure to 2 hours after landing). ${next('live')}.`]);
   else rows.push([L.t, `Live feed (${L.src || 'relay'}): asked for ${L.q}. ${L.found ? `Found${L.reg ? ' ' + L.reg : ''}, ${L.ground ? 'on the ground' : L.alt ? 'at ' + fAlt(L.alt) : 'airborne'}, position ${L.age}s old when sent.` : 'No aircraft with that call sign is being picked up right now.'} ${ago(L.t)}, ${next('live')}.`]);
+  const Pq = g.pro;
+  if (Pq) {
+    if (Pq.err) rows.push([Pq.t, `${Pq.src}: ${Pq.err}.`]);
+    else if (Pq.idle) rows.push([Pq.t, `${Pq.src}: waiting for the flight to depart before buying position updates. ${next('pro')}.`]);
+    else rows.push([Pq.t, `${Pq.src}: asked for ${Pq.q}. ${Pq.found ? `Found, position ${Pq.age}s old (${Pq.kind}).` : 'Not tracking it right now.'} ${ago(Pq.t)}, ${next('pro')}.`]);
+  } else if (relay && !hasFR24() && !hasFA()) rows.push([T, 'Accurate tracking is off: add a Flightradar24 or FlightAware key in Settings for coverage where the free receivers have gaps.']);
   const A = g.sched;
   if (A && A.err) rows.push([A.t, `Airline data (AeroDataBox): request failed (${A.err}). ${ago(A.t)}, ${next('sched')}.`]);
   else if (A) rows.push([A.t, `Airline data (AeroDataBox): status "${A.status}", ${A.off ? 'gate departure ' + fmtT(A.off) : 'no gate departure'}, ${A.rwy ? 'take-off ' + fmtT(A.rwy) : 'no take-off time yet'}. ${ago(A.t)}, ${next('sched')}.`]);
@@ -819,7 +958,7 @@ function teleHTML(f, st, D) {
   const sq = lv.sq, sqAlert = { 7500: 'Hijack code', 7600: 'Radio failure', 7700: 'Emergency' }[sq];
   const cells = [
     ['Altitude', fAlt(lv.alt)], ['Ground speed', fSpd(lv.gs)],
-    ['Vertical rate', lv.vs == null ? '—' : (lv.vs > 0 ? '+' : '') + fVs(lv.vs)], ['Track', lv.trk == null ? '—' : Math.round(lv.trk) + '° ' + compass(lv.trk)],
+    ['Vertical rate', lv.vs == null ? '—' : lv.vsApprox ? (lv.vs > 0 ? 'Climbing' : lv.vs < 0 ? 'Descending' : 'Level') : (lv.vs > 0 ? '+' : '') + fVs(lv.vs)], ['Track', lv.trk == null ? '—' : Math.round(lv.trk) + '° ' + compass(lv.trk)],
     ['Flown', fKm(D.fromO)], ['To go', fKm(D.left)],
     ['Squawk', sq ? sq + (sqAlert ? ' · ' + sqAlert : '') : '—', !!sqAlert], ['Last fix', (lv.fixLat ?? lv.lat).toFixed(2) + ', ' + (lv.fixLon ?? lv.lon).toFixed(2)]
   ];
@@ -1314,10 +1453,11 @@ function scene3D() {
       const flown = [o].concat(tr.length > 1 ? tr : [], [pos]);
       if (sel) paths.push({ pts: flown, color: hexA(col, 0.18), w: 8 });
       paths.push({ pts: flown, color: col, w: sel ? 2.6 : 1.6 });
-      paths.push({ pts: [pos, d], color: hexA(col, sel ? 0.9 : 0.5), w: sel ? 1.8 : 1.2, dl: 0.012, dg: 0.012, dt: 9000 });
-      mks.set(f.id, { lat: pos[1], lon: pos[0], trk: lv ? lv.trk : bearing(pos[1], pos[0], d[1], d[0]), col, who: f.who, est: !lv || lv.drAge > 2 * MIN, sel, id: f.id });
+      const ahead = D.plan && D.planFrom != null ? [pos].concat(D.plan.slice(D.planFrom), [d]) : [pos, d];
+      paths.push({ pts: ahead, color: hexA(col, sel ? 0.9 : 0.5), w: sel ? 1.8 : 1.2, dl: 0.012, dg: 0.012, dt: 9000 });
+      mks.set(f.id, { lat: pos[1], lon: pos[0], trk: lv ? lv.trk : bearing(pos[1], pos[0], d[1], d[0]), col, who: f.who, est: !lv || lv.drAge > 2 * MIN || !!lv.estimated, sel, id: f.id });
       if (sel) { rings.push({ lat: pos[1], lng: pos[0], color: t => hexA(col, 0.85 * (1 - t)), max: 3.4, speed: 1.4, period: 1900 }); rsig = pos.map(v => v.toFixed(1)).join(','); }
-      sig += pos.map(v => v.toFixed(1)).join(',') + ':' + tr.length;
+      sig += pos.map(v => v.toFixed(1)).join(',') + ':' + tr.length + ':' + (D.plan ? D.plan.length : 0);
     } else {
       if (sel && fin) paths.push({ pts: [o, d], color: hexA(col, 0.18), w: 7 });
       paths.push(fin ? { pts: [o, d], color: hexA(col, sel ? 0.95 : 0.45), w: sel ? 2.2 : 1.2 } : { pts: [o, d], color: hexA(col, sel ? 0.9 : 0.45), w: sel ? 1.8 : 1.2, dl: 0.012, dg: 0.012, dt: 9000 });
@@ -1409,7 +1549,7 @@ function renderHud() {
   let big, where = '', stats = [];
   if (D.phase === 'air') {
     big = D.eta ? (D.eta > T ? `Lands in <em>${esc(fmtDur(D.eta - T))}</em>` : 'Landing <em>now</em>') : 'In the <em>air</em>';
-    if (pos) where = `${D.lost || D.est || (lv && lv.drAge > 2 * MIN) ? 'Probably over' : 'Over'} <b>${esc(whereIs(pos[0], pos[1]))}</b>`;
+    if (pos) where = `${D.lost || D.est || (lv && (lv.drAge > 2 * MIN || lv.estimated)) ? 'Probably over' : 'Over'} <b>${esc(whereIs(pos[0], pos[1]))}</b>`;
     if (lv) where += ` · ${esc(fAlt(lv.alt))} · ${esc(fSpd(lv.gs))}`;
     stats = [['Lands', D.eta ? fmtT(D.eta) : '—'], ['To go', D.left != null ? fKm(D.left) : '—'], ['Heading', lv && lv.trk != null ? Math.round(lv.trk) + '° ' + compass(lv.trk) : '—']];
   } else {
@@ -1562,6 +1702,8 @@ function openSettings() {
   $('#setDemoNote').hidden = mode !== 'demo';
   $('#sKey').value = settings.key; $('#sProv').value = settings.prov; $('#sBudget').value = settings.budget;
   $('#sRelay').value = settings.relay || '';
+  $('#sFr24').value = settings.fr24 || ''; $('#sFa').value = settings.fa || '';
+  $('#sProOut').textContent = mode === 'demo' ? '' : [relay && relay.fr24 ? 'Your relay holds a Flightradar24 token.' : '', relay && relay.fa ? 'Your relay holds a FlightAware key.' : '', hasFA() ? `About $${faUsed().toFixed(2)} of FlightAware's free $5 used this month by this device.` : ''].filter(Boolean).join(' ');
   $('#sRelayOut').textContent = mode === 'demo' ? '' : relay ? 'Connected to ' + relay.base.replace(/^https:\/\//, '') + (relay.adb ? ' (it also holds a shared AeroDataBox key)' : '') : relayChecked ? 'No relay found yet.' : '';
   document.querySelectorAll('#setForm input[name=alt]').forEach(i => { i.checked = i.value === settings.alt; });
   document.querySelectorAll('#setForm input[name=spd]').forEach(i => { i.checked = i.value === settings.spd; });
@@ -1577,6 +1719,9 @@ $('#setForm').addEventListener('submit', e => {
   e.preventDefault();
   const oldKey = settings.key, oldRelay = settings.relay || '';
   settings.relay = $('#sRelay').value.trim();
+  const oldPro = (settings.fr24 || '') + '|' + (settings.fa || '');
+  settings.fr24 = $('#sFr24').value.trim(); settings.fa = $('#sFa').value.trim();
+  if ((settings.fr24 || '') + '|' + (settings.fa || '') !== oldPro) flights.forEach(f => { if (S[f.id]) S[f.id].next = {}; });
   settings.key = $('#sKey').value.trim(); settings.prov = $('#sProv').value; settings.budget = Math.max(10, +$('#sBudget').value || 400);
   settings.alt = (document.querySelector('#setForm input[name=alt]:checked') || { value: 'ft' }).value;
   settings.spd = (document.querySelector('#setForm input[name=spd]:checked') || { value: 'kt' }).value;

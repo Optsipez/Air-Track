@@ -12,6 +12,15 @@ The free live-position feeds (adsb.lol, adsb.fi) don't let websites read their d
 
 **Optional, one key for the whole family:** in the Vercel project, go to Settings → Environment Variables, add `ADB_KEY` with your AeroDataBox key, then redeploy. Every device using your link then gets schedules, gates and the inbound plane without entering a key. Anyone with the link can use that key's quota, so keep the link to family.
 
+**Accurate tracking (recommended):** the free feeds come from volunteer receivers and lose planes over the sea and in regions with few receivers. Add one of these in Contrail → Settings, or as an environment variable on the Vercel project so every family phone uses it:
+
+| Source | Cost | Environment variable |
+|---|---|---|
+| [Flightradar24 API](https://fr24api.flightradar24.com) Explorer | $9 a month for 30,000 credits; about 2,000 per 3-hour flight | `FR24_KEY` |
+| [FlightAware AeroAPI](https://flightaware.com/aeroapi) Personal | First $5 of use each month free; about $1 per 3-hour flight | `FA_KEY` |
+
+With FlightAware, Contrail also draws the airline's filed route and moves the plane along it when no receiver can hear it.
+
 **Rather use Cloudflare?** Create a Worker, paste the contents of `api/live.js` and deploy. Then paste the Worker's address into Contrail → Settings → Live relay URL.
 
 **Using the GitHub Pages copy** at https://optsipez.github.io/Air-Track/: it has no relay of its own. Paste your Vercel link into Settings → Live relay URL.
