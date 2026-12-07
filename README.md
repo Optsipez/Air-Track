@@ -18,6 +18,7 @@ The free live-position feeds (adsb.lol, adsb.fi) don't let websites read their d
 
 ## What it does
 
+- Shows your flights on a real 3D Earth: NASA daytime imagery, city lights on the night side and the live day/night line, with each person's route glowing in their colour. A live panel shows where the selected plane is, how high, how fast and when it lands. Devices without WebGL get a flat map instead.
 - Tracks any number of flights on a chart-style globe, showing each person's route, live position and the night side of the Earth.
 - Shows each flight's live altitude, speed, vertical rate, squawk and distance flown and left, plus an estimated arrival time.
 - Finds **the plane before yours**: it identifies the aircraft that will operate your flight, follows it into your departure airport, and estimates whether its turnaround puts your departure at risk.
@@ -43,7 +44,9 @@ Turnaround risk, pickup times and ETAs without a schedule are estimates, not air
 |---|---|
 | `index.html` | Layout and styles |
 | `app.js` | App logic |
-| `world.js` | Natural Earth 1:110m map |
+| `world.js`, `countries.js` | Natural Earth 1:110m map and country names (for "over Oman") |
+| `vendor-globe.js` | Bundled [globe.gl](https://github.com/vasturiano/globe.gl) and [three.js](https://threejs.org) (MIT) |
+| `img/` | NASA Blue Marble (day), Black Marble (night lights) and a water mask for the sun's reflection |
 | `api/live.js` | The relay. Runs on Vercel or as a Cloudflare Worker |
 | `sw.js` | Service worker for alerts |
 | `manifest.webmanifest` and the icons | Home Screen install |

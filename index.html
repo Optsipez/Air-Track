@@ -4,41 +4,42 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Contrail flight tracker</title>
-<meta name="description" content="Track your family's flights live, including the plane flying in to operate them.">
+<meta name="description" content="Track your family's flights live on a 3D Earth, including the plane flying in to operate them.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" type="image/png" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Contrail">
-<meta name="theme-color" content="#101820">
+<meta name="theme-color" content="#04060b">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=B612:wght@400;700&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=B612:wght@400;700&family=Barlow:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
 <style>
-/* VOICE: calm, exact, cockpit-grade — the tool you trust at 3am in an arrivals hall
-   IDEA: an enroute navigation chart with the family's boarding passes clipped beside it
-   PICTURE: a chart-styled globe: magenta great-circle courses, the night side, live aircraft and the inbound plane
-   COLOUR+TYPE: chart paper and ink, aeronautical magenta + chart blue; B612 (Airbus cockpit face) for codes and figures, Barlow for words
-   LAYOUT: globe dominant, passes column beside it, the selected flight's strip below; phone: bar, globe, passes, detail */
-:root{color-scheme:light dark;
---bg:light-dark(#eef2f1,#0c1217);--panel:light-dark(#ffffff,#141c23);--panel2:light-dark(#f6f8f7,#18222a);
---ink:light-dark(#101820,#e9eef2);--ink2:light-dark(#51606c,#9aa9b5);--line:light-dark(#d5ddda,#26323c);
---mag:light-dark(#c2187a,#f0559f);--blue:light-dark(#1d5fa6,#69a7f2);--ok:light-dark(#11795a,#46c79a);--warn:light-dark(#b35309,#f2a541);--bad:light-dark(#b42318,#ff6b5f);
---sea:light-dark(#dde8ec,#0a1117);--bar:#101820;--barink:#e9eef2}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+/* VOICE: hushed, assured, first-class — the calm of a private cabin at night
+   IDEA: a window onto Earth from orbit, with the family's flights drawn across it in light
+   PICTURE: a real 3D Earth (NASA imagery) with the live sun, city lights on the night side, glowing routes and planes
+   COLOUR+TYPE: deep space, frosted glass, ivory text, champagne for the signature touches; Instrument Serif for moments, B612 (Airbus cockpit) for figures, Barlow for words
+   LAYOUT: Earth fills the screen; glass panel at left (bottom sheet on phones); live HUD for the chosen flight; controls at the edge */
+:root{color-scheme:dark;--space:#04060b;--glass:rgba(14,19,29,.66);--glass2:rgba(255,255,255,.045);--line:rgba(255,255,255,.085);--line2:rgba(255,255,255,.14);
+--ink:#eef2f7;--ink2:#97a3b5;--gold:#e6c67f;--gold2:#c79f4e;--air:#7cc8ff;--blue:#7cc8ff;--ok:#62e0ad;--warn:#ffb862;--bad:#ff7070;--mag:#e6c67f;--panel:#0d121a;--panel2:rgba(255,255,255,.05);--bg:#0d121a;
+--sheet:46dvh;--pw:440px}
 *{box-sizing:border-box;min-width:0}
-html{scroll-padding-top:72px;-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
-.fig,.num,.code,.t{font-family:B612,"Barlow",monospace;font-variant-numeric:tabular-nums}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(120% 90% at 70% 40%,#0b1220 0%,#05070d 55%,#020306 100%) fixed;color:var(--ink);font:16px/1.5 Barlow,"Helvetica Neue",Arial,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
+.fig,.num,.code,.t{font-family:B612,Barlow,monospace;font-variant-numeric:tabular-nums}
+.serif{font-family:"Instrument Serif",Georgia,serif;font-weight:400}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}
-:focus-visible{outline:2px solid var(--mag);outline-offset:2px}
-.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);font-weight:600;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
-.btn.pri{background:var(--mag);border-color:var(--mag);color:#fff}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.glass{background:linear-gradient(180deg,rgba(22,28,40,.74),rgba(10,14,22,.70));-webkit-backdrop-filter:blur(22px) saturate(150%);backdrop-filter:blur(22px) saturate(150%);border:1px solid var(--line);box-shadow:0 24px 70px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.06)}
+.btn{min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line2);background:rgba(255,255,255,.06);font-weight:600;display:inline-flex;align-items:center;gap:8px;white-space:nowrap;transition:background .2s,border-color .2s}
+.btn:hover{background:rgba(255,255,255,.1)}
+.btn.pri{background:linear-gradient(135deg,#f4dfa6,#d2a957 60%,#b98a3e);border-color:rgba(255,230,170,.5);color:#1a1307;box-shadow:0 8px 24px -8px rgba(230,198,127,.55)}
 .btn.ghost{background:transparent}
 .ico{width:44px;padding:0;justify-content:center}
-.ico svg,.btn svg{width:20px;height:20px;flex:none}
+.btn svg{width:20px;height:20px;flex:none}
 .muted{color:var(--ink2)}
 [hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -47,25 +48,54 @@ button{cursor:pointer}
 <body>
 
 <style>
-.top{background:var(--bar);color:var(--barink);display:flex;align-items:center;gap:12px;padding:10px max(4vw,14px);padding-top:max(10px,env(safe-area-inset-top));padding-left:max(4vw,14px,env(safe-area-inset-left));padding-right:max(4vw,14px,env(safe-area-inset-right));flex-wrap:wrap}
-.brand{display:flex;align-items:center;gap:10px;margin-right:auto}
-.brand svg{width:30px;height:30px}
-.brand h1{font:700 22px/1 B612,sans-serif;margin:0;letter-spacing:.01em}
-.feed{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:#b9c6d0;white-space:nowrap}
-.feed i{width:9px;height:9px;border-radius:50%;background:#7b8a96;flex:none}
-.feed.live i{background:#46c79a;box-shadow:0 0 0 0 rgba(70,199,154,.6);animation:pulse 2s infinite}
-.feed.demo i{background:#f0559f}
-.feed.err i{background:#ff6b5f}
-@keyframes pulse{70%{box-shadow:0 0 0 8px rgba(70,199,154,0)}100%{box-shadow:0 0 0 0 rgba(70,199,154,0)}}
-.top .btn{background:#1d2a35;border-color:#2b3a47;color:#e9eef2}
-.top .btn.pri{background:#c2187a;border-color:#c2187a}
-@media(max-width:600px){.feed{order:3;width:100%;font-size:13px}.brand h1{font-size:20px}.hs{display:none}.top{gap:8px}}
-.notice{background:light-dark(#fbe7f1,#2a1420);color:var(--ink);padding:10px max(4vw,14px);font-size:15px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.notice b{color:var(--mag)}
+.space{position:fixed;inset:0;z-index:0}
+#stars{position:absolute;inset:0;width:100%;height:100%}
+#globe3d,#globe{position:absolute;top:0;bottom:0;right:0;left:calc(var(--pw) + 32px);width:auto;height:auto}
+#globe{width:calc(100% - var(--pw) - 32px);height:100%;touch-action:none}
+#globe3d canvas{outline:none}
+.overlay{position:absolute;top:0;bottom:0;right:0;left:calc(var(--pw) + 32px);pointer-events:none;overflow:hidden}
+.mk{position:absolute;left:0;top:0;will-change:transform;pointer-events:auto;cursor:pointer}
+.mk .pl{position:absolute;left:-17px;top:-17px;width:34px;height:34px;filter:drop-shadow(0 0 8px var(--pc)) drop-shadow(0 2px 4px rgba(0,0,0,.8))}
+.mk .pl svg{width:100%;height:100%;fill:var(--pc);stroke:rgba(4,6,11,.85);stroke-width:1}
+.mk.est .pl svg{fill:rgba(4,6,11,.35);stroke:var(--pc);stroke-width:1.6}
+.mk.dim{opacity:.62}.mk.dim .pl{transform:scale(.78)}
+.mk .tag{position:absolute;left:18px;top:10px;white-space:nowrap;font:600 13px/1 Barlow,sans-serif;color:#fff;background:rgba(6,9,15,.72);border:1px solid color-mix(in srgb,var(--pc) 55%,transparent);padding:5px 9px 5px 7px;border-radius:999px;display:flex;gap:6px;align-items:center;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.mk .tag i{width:7px;height:7px;border-radius:50%;background:var(--pc);box-shadow:0 0 8px var(--pc)}
+.apm{position:absolute;left:0;top:0;will-change:transform;pointer-events:none}
+.apm i{position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:50%;background:#fff;box-shadow:0 0 0 2px var(--pc),0 0 12px var(--pc)}
+.apm b{position:absolute;left:9px;top:-19px;font:700 12px/1 B612,sans-serif;letter-spacing:.06em;color:#fff;text-shadow:0 1px 3px #000,0 0 10px rgba(0,0,0,.9)}
+.apm.inb i{box-shadow:0 0 0 2px var(--blue),0 0 12px var(--blue)}
+.apm.inb b{color:var(--blue)}
+.gctl{position:fixed;right:20px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:8px;z-index:6}
+.gctl button{width:46px;height:46px;border-radius:14px;border:1px solid var(--line2);display:grid;place-items:center;font:700 20px/1 B612,sans-serif;color:var(--ink)}
+.gctl button.on{background:linear-gradient(135deg,#f4dfa6,#c99d4c);color:#1a1307;border-color:transparent}
+.gctl svg{width:20px;height:20px}
+.glabel{position:fixed;left:calc(50% + (var(--pw) + 32px) / 2);top:calc(max(12px,env(safe-area-inset-top)) + 80px);transform:translateX(-50%);font-size:13px;color:var(--ink2);padding:6px 12px;border-radius:999px;pointer-events:none;z-index:4;white-space:nowrap}
 </style>
-<header class="top">
+<div class="space" id="space">
+  <canvas id="stars" aria-hidden="true"></canvas>
+  <div id="globe3d" role="img" aria-label="3D Earth showing tracked flights. Drag to turn, pinch or scroll to zoom."></div>
+  <canvas id="globe" hidden aria-label="Map of tracked flights"></canvas>
+  <div class="overlay" id="overlay"></div>
+</div>
+
+<style>
+.top{position:fixed;z-index:8;top:max(12px,env(safe-area-inset-top));left:16px;right:16px;display:flex;align-items:center;gap:10px;padding:8px 8px 8px 16px;border-radius:18px}
+.brand{display:flex;align-items:center;gap:10px;margin-right:auto}
+.brand svg{width:28px;height:28px}
+.brand h1{font:400 28px/1 "Instrument Serif",Georgia,serif;margin:0;letter-spacing:.01em}
+.brand h1 em{color:var(--gold);font-style:italic}
+.feed{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--ink2);white-space:nowrap;padding:0 10px}
+.feed i{width:8px;height:8px;border-radius:50%;background:#7b8a96;flex:none}
+.feed.live i{background:var(--ok);box-shadow:0 0 0 0 rgba(98,224,173,.6);animation:pulse 2.2s infinite}
+.feed.demo i{background:var(--gold)}
+.feed.err i{background:var(--bad)}
+@keyframes pulse{70%{box-shadow:0 0 0 8px rgba(98,224,173,0)}100%{box-shadow:0 0 0 0 rgba(98,224,173,0)}}
+@media(max-width:600px){.feed{display:none}.brand h1{font-size:26px}.top{left:10px;right:10px;padding-left:12px}.hs{display:none}}
+</style>
+<header class="top glass">
   <div class="brand">
-    <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="#dde8ec"/><path d="M5 20 Q16 2 27 20" fill="none" stroke="#c2187a" stroke-width="2.6" stroke-linecap="round"/><circle cx="5" cy="20" r="2.2" fill="#101820"/><circle cx="27" cy="20" r="2.2" fill="#101820"/></svg>
+    <svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="gg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f4dfa6"/><stop offset="1" stop-color="#c79f4e"/></linearGradient></defs><circle cx="16" cy="16" r="14.5" fill="none" stroke="url(#gg)" stroke-width="1.2"/><path d="M6 20.5 Q16 4 26 20.5" fill="none" stroke="url(#gg)" stroke-width="2.2" stroke-linecap="round"/><circle cx="26" cy="20.5" r="2.2" fill="#f4dfa6"/></svg>
     <h1>Contrail</h1>
   </div>
   <span class="feed" id="feed"><i></i><span id="feedTxt">Connecting…</span></span>
@@ -73,179 +103,201 @@ button{cursor:pointer}
   <button class="btn ico" id="openSet" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg></button>
   <button class="btn pri" id="openAdd"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>Add<span class="hs"> flight</span></span></button>
 </header>
-<div class="notice" id="notice" hidden></div>
 
 <style>
-.deck{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(320px,1fr);max-width:1480px;margin:0 auto}
-.globe{position:relative;background:var(--sea);min-height:min(74vh,700px);touch-action:none;overflow:hidden}
-.globe canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
-.globe canvas:active{cursor:grabbing}
-.gctl{position:absolute;right:12px;bottom:12px;display:flex;flex-direction:column;gap:6px}
-.gctl button{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);display:grid;place-items:center;font:700 20px/1 B612,sans-serif}
-.gctl svg{width:20px;height:20px}
-.gctl button.on{background:var(--mag);border-color:var(--mag);color:#fff}
-.glabel{position:absolute;left:14px;top:12px;font-size:13px;color:var(--ink2);background:color-mix(in srgb,var(--panel) 82%,transparent);padding:4px 10px;border-radius:999px;pointer-events:none}
-.passes{padding:18px max(2vw,14px) 22px;display:flex;flex-direction:column;gap:12px;max-height:min(74vh,700px);overflow-y:auto}
-.ph{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
-.ph h2{font:600 20px/1.2 Barlow,sans-serif;margin:0}
-@media(max-width:900px){.deck{grid-template-columns:minmax(0,1fr)}.globe{min-height:50vh}.passes{max-height:none;overflow:visible}}
-@media(max-width:600px){.globe{min-height:46vh}}
+.hud{position:fixed;z-index:6;right:88px;bottom:24px;width:min(420px,calc(100vw - var(--pw) - 150px));border-radius:22px;padding:18px 20px 16px;--pc:var(--gold)}
+.hud .hr1{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px}
+.hud .hr1 .fno{margin-left:auto}
+.hud .big{font:400 clamp(30px,3.4vw,44px)/1.02 "Instrument Serif",Georgia,serif;margin:10px 0 2px;letter-spacing:-.005em;text-wrap:balance}
+.hud .big em{font-style:italic;color:var(--gold)}
+.hud .where{color:var(--ink2);font-size:15px}
+.hud .where b{color:var(--ink);font-weight:600}
+.hud .bar{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;margin-top:14px;font:700 15px/1 B612,sans-serif;letter-spacing:.04em}
+.hud .rail{position:relative;height:16px}
+.hud .rail::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:1.5px dashed rgba(255,255,255,.22)}
+.hud .rail span{position:absolute;left:0;top:calc(50% - 1px);height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--pc));box-shadow:0 0 10px var(--pc)}
+.hud .rail svg{position:absolute;top:50%;width:18px;height:18px;transform:translate(-50%,-50%) rotate(90deg);fill:var(--pc);filter:drop-shadow(0 0 6px var(--pc))}
+.hud .stats{display:flex;gap:18px;margin-top:12px;font-size:13px;color:var(--ink2);flex-wrap:wrap}
+.hud .stats b{display:block;font:700 17px/1.2 B612,sans-serif;color:var(--ink)}
 </style>
-<main class="deck">
-  <section class="globe" id="globeBox" aria-label="Globe showing tracked flights. Drag to rotate, pinch or scroll to zoom.">
-    <canvas id="globe"></canvas>
-    <span class="glabel" id="glabel">Drag to turn · pinch to zoom</span>
-    <div class="gctl">
-      <button id="zin" aria-label="Zoom in">+</button>
-      <button id="zout" aria-label="Zoom out">−</button>
-      <button id="zfollow" aria-label="Follow the selected plane" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
-      <button id="zfit" aria-label="Fit selected flight"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
-    </div>
-  </section>
+<div class="hud glass" id="hud" hidden aria-live="polite"></div>
+<div class="gctl">
+  <button class="glass" id="zin" aria-label="Zoom in">+</button>
+  <button class="glass" id="zout" aria-label="Zoom out">−</button>
+  <button class="glass" id="zfollow" aria-label="Follow the selected plane" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+  <button class="glass" id="zfit" aria-label="Fit selected flight"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+</div>
+<span class="glabel glass" id="glabel">Drag to turn · pinch to zoom</span>
 
 <style>
-.pass{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden;transition:border-color .2s,box-shadow .2s}
-.pass.sel{border-color:var(--pc);box-shadow:0 0 0 2px color-mix(in srgb,var(--pc) 40%,transparent)}
-.pass.done{opacity:.72}
-.pass>button{all:unset;display:block;width:100%;box-sizing:border-box;padding:14px 16px 12px;cursor:pointer}
-.pass>button:focus-visible{outline:2px solid var(--mag);outline-offset:-3px;border-radius:16px}
-.prow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.who{display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:17px;margin-right:auto}
-.av{width:28px;height:28px;border-radius:50%;background:var(--pc);color:#fff;display:grid;place-items:center;font:700 13px/1 B612,sans-serif;flex:none}
-.fno{font:700 15px/1 B612,sans-serif;color:var(--ink2);white-space:nowrap}
-.pill{font-size:13px;font-weight:600;padding:3px 10px;border-radius:999px;white-space:nowrap;background:var(--panel2);color:var(--ink2);border:1px solid var(--line)}
-.pill.air{background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--blue);border-color:transparent}
-.pill.ok{background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok);border-color:transparent}
-.pill.warn{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn);border-color:transparent}
-.pill.bad{background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad);border-color:transparent}
-.route{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;margin:12px 0 10px}
-.ap b{display:block;font:700 30px/1 B612,sans-serif;letter-spacing:.02em}
-.ap small{display:block;font-size:13px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:9em}
-.ap.r{text-align:right}
-.ap.r small{margin-left:auto}
-.trk{position:relative;height:22px}
-.trk::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:2px dashed var(--line)}
-.trk span{position:absolute;left:0;top:calc(50% - 1px);height:2px;background:var(--pc);border-radius:2px}
-.trk svg{position:absolute;top:50%;width:22px;height:22px;transform:translate(-50%,-50%) rotate(90deg);fill:var(--pc)}
-.stub{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;border-top:1px dashed var(--line);padding-top:10px;position:relative}
-.stub::before,.stub::after{content:"";position:absolute;top:-9px;width:16px;height:16px;border-radius:50%;background:var(--bg);border:1px solid var(--line)}
-.stub::before{left:-25px}.stub::after{right:-25px}
-.big{font:700 17px/1.25 B612,sans-serif}
+.panel{position:fixed;z-index:5;left:16px;top:calc(max(12px,env(safe-area-inset-top)) + 76px);bottom:16px;width:var(--pw);border-radius:22px;overflow-y:auto;overscroll-behavior:contain;padding:18px 16px 8px;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.15) transparent}
+.handle{display:none}
+.notice{background:rgba(230,198,127,.1);border:1px solid rgba(230,198,127,.25);border-radius:14px;padding:10px 12px;font-size:14px;margin-bottom:14px}
+.notice b{color:var(--gold)}
+.ph{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:2px 4px 12px}
+.ph h2{font:400 26px/1.1 "Instrument Serif",Georgia,serif;margin:0}
 .sub{font-size:14px;color:var(--ink2)}
-.inb{margin-top:8px;font-size:14px;display:flex;gap:8px;align-items:center;color:var(--ink2)}
-.inb i{width:8px;height:8px;border-radius:50%;flex:none;background:var(--ink2)}
-.inb.ok i{background:var(--ok)}.inb.warn i{background:var(--warn)}.inb.bad i{background:var(--bad)}
-.empty{background:var(--panel);border:1px dashed var(--line);border-radius:16px;padding:22px;text-align:center}
-.empty h3{margin:0 0 6px;font-size:19px}
-.empty p{margin:0 0 14px;color:var(--ink2)}
+#passes{display:flex;flex-direction:column;gap:10px}
+@media(max-width:900px){
+  :root{--pw:0px}
+  #globe3d,#globe,.overlay{left:0;bottom:calc(var(--sheet) - 26px)}
+  #globe{width:100%;height:calc(100% - var(--sheet) + 26px)}
+  .panel{left:0;right:0;bottom:0;top:auto;width:auto;height:var(--sheet);border-radius:26px 26px 0 0;padding:0 14px max(14px,env(safe-area-inset-bottom));border-bottom:0;transition:height .35s cubic-bezier(.2,.8,.2,1)}
+  .panel.open{--sheet:86dvh;height:86dvh}
+  .handle{display:flex;position:sticky;top:0;z-index:2;width:calc(100% + 28px);margin:0 -14px 6px;height:30px;align-items:center;justify-content:center;border:0;background:linear-gradient(180deg,rgba(14,19,29,.95),rgba(14,19,29,0))}
+  .handle i{width:42px;height:5px;border-radius:5px;background:rgba(255,255,255,.28)}
+  .gctl{top:auto;transform:none;right:12px;bottom:calc(var(--sheet) + 12px);flex-direction:row}
+  .gctl button{width:44px;height:44px}
+  .hud{left:10px;right:10px;width:auto;top:calc(max(12px,env(safe-area-inset-top)) + 68px);bottom:auto;padding:12px 14px;border-radius:18px}
+  .hud .big{font-size:30px;margin:6px 0 0}
+  .hud .stats{display:none}
+  .hud .bar{margin-top:10px}
+  .glabel{display:none}
+}
 </style>
-  <section class="passes" aria-label="Tracked flights">
-    <div class="ph"><h2>Who's flying</h2><span class="sub" id="count"></span></div>
-    <div id="passes" style="display:flex;flex-direction:column;gap:12px"></div>
-  </section>
-</main>
+<aside class="panel glass" id="panel" aria-label="Flights">
+  <button class="handle" id="handle" aria-label="Expand the flight panel" aria-expanded="false"><i></i></button>
+  <div class="notice" id="notice" hidden></div>
 
 <style>
-.detail{max-width:1480px;margin:0 auto;padding:clamp(18px,3vw,40px) max(4vw,14px) 32px}
-.dh{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px}
-.dh h2{font:700 clamp(26px,4vw,40px)/1.05 B612,sans-serif;margin:0;text-wrap:balance}
-.dh .who{font-size:18px;margin:0}
-.dh .acts{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
-.strip{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:clamp(16px,2.5vw,28px);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) minmax(0,1fr);gap:clamp(12px,2vw,28px);align-items:start}
-.end .code{font-size:clamp(40px,6vw,64px);font-weight:700;line-height:1;letter-spacing:.02em}
-.end .city{font-weight:600;font-size:17px;margin-top:4px}
-.end .apn{font-size:14px;color:var(--ink2)}
-.end.r{text-align:right}
-.tm{margin-top:12px}
-.tm .t{font-size:24px;font-weight:700}
-.tm s{color:var(--ink2);font-size:15px;margin-left:6px}
-.tm .lab{font-size:13px;color:var(--ink2)}
-.kv{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:14px}
-.end.r .kv{justify-content:flex-end}
-.kv b{font-family:B612,sans-serif}
-.mid{padding-top:12px;text-align:center}
-.mid .state{font:700 clamp(20px,2.6vw,28px)/1.15 B612,sans-serif;text-wrap:balance}
+.pass{position:relative;background:var(--glass2);border:1px solid var(--line);border-radius:18px;overflow:hidden;transition:border-color .25s,box-shadow .25s,background .25s}
+.pass:hover{background:rgba(255,255,255,.065)}
+.pass.sel{border-color:color-mix(in srgb,var(--pc) 70%,transparent);background:linear-gradient(180deg,color-mix(in srgb,var(--pc) 9%,transparent),rgba(255,255,255,.03));box-shadow:0 0 0 1px color-mix(in srgb,var(--pc) 35%,transparent),0 18px 40px -18px var(--pc)}
+.pass.done{opacity:.68}
+.pass>button{all:unset;display:block;width:100%;box-sizing:border-box;padding:14px 16px 12px;cursor:pointer}
+.pass>button:focus-visible{outline:2px solid var(--gold);outline-offset:-3px;border-radius:18px}
+.prow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.who{display:inline-flex;align-items:center;gap:9px;font-weight:600;font-size:17px;margin-right:auto}
+.av{width:30px;height:30px;border-radius:50%;background:radial-gradient(circle at 30% 30%,color-mix(in srgb,var(--pc) 85%,#fff),var(--pc));color:#05070c;display:grid;place-items:center;font:700 12px/1 B612,sans-serif;flex:none;box-shadow:0 0 14px -2px var(--pc)}
+.fno{font:700 14px/1 B612,sans-serif;color:var(--ink2);white-space:nowrap;letter-spacing:.03em}
+.pill{font-size:12.5px;font-weight:600;padding:4px 10px;border-radius:999px;white-space:nowrap;background:rgba(255,255,255,.06);color:var(--ink2);border:1px solid var(--line);display:inline-flex;align-items:center;gap:6px}
+.pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.9}
+.pill.air{color:var(--air);background:rgba(124,200,255,.1);border-color:rgba(124,200,255,.22)}
+.pill.ok{color:var(--ok);background:rgba(98,224,173,.1);border-color:rgba(98,224,173,.22)}
+.pill.warn{color:var(--warn);background:rgba(255,184,98,.1);border-color:rgba(255,184,98,.24)}
+.pill.bad{color:var(--bad);background:rgba(255,112,112,.1);border-color:rgba(255,112,112,.24)}
+.route{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;margin:12px 0 10px}
+.ap b{display:block;font:700 28px/1 B612,sans-serif;letter-spacing:.03em}
+.ap small{display:block;font-size:13px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:9em;margin-top:3px}
+.ap.r{text-align:right}.ap.r small{margin-left:auto}
+.trk{position:relative;height:22px}
+.trk::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:1.5px dashed rgba(255,255,255,.18)}
+.trk span{position:absolute;left:0;top:calc(50% - 1px);height:2px;background:linear-gradient(90deg,transparent,var(--pc));border-radius:2px;box-shadow:0 0 8px var(--pc)}
+.trk svg{position:absolute;top:50%;width:20px;height:20px;transform:translate(-50%,-50%) rotate(90deg);fill:var(--pc);filter:drop-shadow(0 0 5px var(--pc))}
+.stub{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:10px}
+.big{font:700 16px/1.25 B612,sans-serif}
+.inb{margin-top:8px;font-size:13.5px;display:flex;gap:8px;align-items:center;color:var(--ink2)}
+.inb i{width:7px;height:7px;border-radius:50%;flex:none;background:var(--ink2)}
+.inb.ok i{background:var(--ok);box-shadow:0 0 8px var(--ok)}.inb.warn i{background:var(--warn);box-shadow:0 0 8px var(--warn)}.inb.bad i{background:var(--bad);box-shadow:0 0 8px var(--bad)}
+.empty{background:var(--glass2);border:1px dashed var(--line2);border-radius:18px;padding:24px 18px;text-align:center}
+.empty h3{margin:0 0 6px;font:400 26px/1.1 "Instrument Serif",Georgia,serif}
+.empty p{margin:0 0 16px;color:var(--ink2)}
+</style>
+  <section aria-label="Tracked flights">
+    <div class="ph"><h2>Who's flying</h2><span class="sub" id="count"></span></div>
+    <div id="passes"></div>
+  </section>
+
+<style>
+.detail{padding:22px 0 8px}
+.dh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 4px 16px}
+.dh h2{font:400 34px/1.05 "Instrument Serif",Georgia,serif;margin:0;text-wrap:balance;width:100%}
+.dh .who{font-size:16px;margin:0}
+.dh .acts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.dh .acts .btn{min-height:38px;padding:0 12px;font-size:14px;border-radius:10px}
+.strip{background:var(--glass2);border:1px solid var(--line);border-radius:20px;padding:18px 16px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px 12px;align-items:start}
+.mid{grid-column:1/-1;grid-row:1;text-align:center}
+.mid .state{font:400 32px/1.05 "Instrument Serif",Georgia,serif;text-wrap:balance}
 .mid .sub{margin-top:4px}
-.btrk{position:relative;height:40px;margin:22px 4px 8px}
-.btrk::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:2px dashed var(--line)}
-.btrk span{position:absolute;left:0;top:calc(50% - 1.5px);height:3px;background:var(--pc);border-radius:3px}
-.btrk svg{position:absolute;top:50%;width:34px;height:34px;transform:translate(-50%,-50%) rotate(90deg);fill:var(--pc)}
-.btrk em{position:absolute;top:50%;width:10px;height:10px;border-radius:50%;background:var(--panel);border:2px solid var(--ink);transform:translate(-50%,-50%)}
-.dist{display:flex;justify-content:space-between;font-size:14px;color:var(--ink2);gap:8px}
-@media(max-width:700px){.strip{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.mid{grid-column:1/-1;grid-row:1;padding-top:0}.end .code{font-size:44px}}
-.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;margin-top:18px}
-@media(max-width:900px){.cols{grid-template-columns:minmax(0,1fr)}}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:clamp(16px,2vw,24px)}
-.card h3{margin:0 0 4px;font-size:19px}
-.card>.sub{margin:0 0 14px}
-.tele{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:14px 18px}
+.end .code{font-size:40px;font-weight:700;line-height:1;letter-spacing:.03em}
+.end .city{font-weight:600;font-size:16px;margin-top:4px}
+.end .apn{font-size:13px;color:var(--ink2)}
+.end.r{text-align:right}
+.tm{margin-top:10px}
+.tm .t{font-size:22px;font-weight:700}
+.tm s{color:var(--ink2);font-size:14px;margin-left:6px}
+.tm .lab{font-size:12.5px;color:var(--ink2)}
+.kv{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:13.5px;color:var(--ink2)}
+.end.r .kv{justify-content:flex-end}
+.kv b{font-family:B612,sans-serif;color:var(--ink)}
+.btrk{position:relative;height:36px;margin:18px 4px 6px}
+.btrk::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:1.5px dashed rgba(255,255,255,.2)}
+.btrk span{position:absolute;left:0;top:calc(50% - 1.5px);height:3px;background:linear-gradient(90deg,transparent,var(--pc));border-radius:3px;box-shadow:0 0 12px var(--pc)}
+.btrk svg{position:absolute;top:50%;width:30px;height:30px;transform:translate(-50%,-50%) rotate(90deg);fill:var(--pc);filter:drop-shadow(0 0 8px var(--pc))}
+.btrk em{position:absolute;top:50%;width:9px;height:9px;border-radius:50%;background:var(--space);border:2px solid var(--ink);transform:translate(-50%,-50%)}
+.dist{display:flex;justify-content:space-between;font-size:13px;color:var(--ink2);gap:8px}
+.cols{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-top:12px}
+.cols>div{display:flex;flex-direction:column;gap:12px}
+.card{background:var(--glass2);border:1px solid var(--line);border-radius:20px;padding:16px}
+.card h3{margin:0 0 4px;font:400 23px/1.15 "Instrument Serif",Georgia,serif}
+.card>.sub{margin:0 0 12px}
+.tele{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
 .tele div{border-top:1px solid var(--line);padding-top:8px}
-.tele small{display:block;font-size:13px;color:var(--ink2)}
-.tele b{font:700 22px/1.2 B612,sans-serif;white-space:nowrap}
+.tele small{display:block;font-size:12.5px;color:var(--ink2)}
+.tele b{font:700 19px/1.2 B612,sans-serif;white-space:nowrap}
 .tele b.alert{color:var(--bad)}
-.chain{display:grid;grid-template-columns:minmax(0,1fr);gap:0}
-.leg{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:var(--panel2)}
-.leg .prow b{font:700 18px/1 B612,sans-serif}
-.leg .mini{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;margin-top:8px;font:700 16px/1 B612,sans-serif}
-.leg .trk{height:18px}
-.leg .trk svg{width:18px;height:18px}
-.gap{display:flex;align-items:center;gap:12px;padding:10px 0 10px 20px;margin-left:14px;border-left:2px dashed var(--line)}
-.gap .big{font-size:16px}
-.verdict{margin-top:14px;padding:12px 14px;border-radius:12px;font-weight:600;background:var(--panel2);border:1px solid var(--line)}
-.verdict.ok{background:color-mix(in srgb,var(--ok) 12%,transparent);border-color:transparent}
-.verdict.warn{background:color-mix(in srgb,var(--warn) 14%,transparent);border-color:transparent}
-.verdict.bad{background:color-mix(in srgb,var(--bad) 12%,transparent);border-color:transparent}
-.verdict small{display:block;font-weight:400;color:var(--ink2);margin-top:4px;font-size:14px}
+.leg{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:rgba(255,255,255,.03)}
+.leg .prow b{font:700 17px/1 B612,sans-serif}
+.leg .mini{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;margin-top:8px;font:700 15px/1 B612,sans-serif}
+.leg .trk{height:18px}.leg .trk svg{width:16px;height:16px}
+.gap{display:flex;align-items:center;gap:12px;padding:10px 0 10px 18px;margin-left:14px;border-left:1.5px dashed var(--line2)}
+.verdict{margin-top:12px;padding:12px 14px;border-radius:14px;font-weight:600;background:rgba(255,255,255,.04);border:1px solid var(--line)}
+.verdict.ok{background:rgba(98,224,173,.09);border-color:rgba(98,224,173,.2)}
+.verdict.warn{background:rgba(255,184,98,.09);border-color:rgba(255,184,98,.22)}
+.verdict.bad{background:rgba(255,112,112,.09);border-color:rgba(255,112,112,.22)}
+.verdict small{display:block;font-weight:400;color:var(--ink2);margin-top:4px;font-size:13.5px}
 .tl{list-style:none;margin:0;padding:0}
-.tl li{display:grid;grid-template-columns:5.2em minmax(0,1fr);gap:12px;padding:9px 0;border-top:1px solid var(--line)}
+.tl li{display:grid;grid-template-columns:5.4em minmax(0,1fr);gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:14.5px}
 .tl li:first-child{border-top:0}
 .tl .t{font-weight:700;white-space:nowrap}
 .tl .fut{color:var(--ink2)}
 .acft{display:flex;gap:14px;align-items:center}
-.acft img{width:120px;height:80px;object-fit:cover;border-radius:10px;background:var(--panel2);flex:none}
-.plan{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
-.plan div{background:var(--panel2);border-radius:12px;padding:12px 14px}
-.plan small{display:block;color:var(--ink2);font-size:13px}
-.plan b{font:700 24px/1.2 B612,sans-serif}
-.foot{max-width:1480px;margin:0 auto;padding:20px max(4vw,14px) max(28px,env(safe-area-inset-bottom));font-size:13px;color:var(--ink2);border-top:1px solid var(--line)}
+.acft img{width:110px;height:74px;object-fit:cover;border-radius:12px;background:var(--panel2);flex:none}
+.plan{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.plan div{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:14px;padding:12px}
+.plan small{display:block;color:var(--ink2);font-size:12.5px}
+.plan b{font:700 22px/1.2 B612,sans-serif;color:var(--gold)}
+.foot{padding:18px 4px 10px;font-size:12px;color:var(--ink2);border-top:1px solid var(--line);margin-top:14px}
 .foot a{color:inherit}
 </style>
-<section class="detail" id="detail" aria-live="polite"></section>
-<footer class="foot" id="foot">
-  Live positions from <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL 1.0) and <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a> through your relay · routes and aircraft from <a href="https://www.adsbdb.com" target="_blank" rel="noopener">adsbdb</a> · schedules, gates and inbound legs from <a href="https://aerodatabox.com" target="_blank" rel="noopener">AeroDataBox</a> with your own key · map from Natural Earth.
-  Pickup times, turnaround risk and ETAs without a schedule are Contrail's estimates, not airline information. Always confirm with the airline.
-</footer>
+  <section class="detail" id="detail" aria-live="polite"></section>
+  <footer class="foot" id="foot">
+    Earth imagery: NASA Blue Marble and Black Marble. Live positions from <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL 1.0) and <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a> through your relay. Routes and aircraft from <a href="https://www.adsbdb.com" target="_blank" rel="noopener">adsbdb</a>. Schedules, gates and inbound legs from <a href="https://aerodatabox.com" target="_blank" rel="noopener">AeroDataBox</a> with your key. Borders from Natural Earth.
+    Pickup times, turnaround risk and estimated landing times are Contrail's estimates, not airline information. Always confirm with the airline.
+  </footer>
+</aside>
 
 <style>
-dialog{border:0;border-radius:20px;padding:0;background:var(--panel);color:var(--ink);width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 24px);box-shadow:0 30px 80px rgba(0,0,0,.35)}
-dialog::backdrop{background:rgba(8,12,16,.55)}
-dialog form{padding:22px clamp(16px,3vw,28px) 20px;display:flex;flex-direction:column;gap:14px}
-dialog h2{margin:0;font:700 24px/1.1 B612,sans-serif}
+dialog{border:1px solid var(--line2);border-radius:24px;padding:0;background:linear-gradient(180deg,#151b27,#0c1018);color:var(--ink);width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 24px);box-shadow:0 40px 100px rgba(0,0,0,.6)}
+dialog::backdrop{background:rgba(2,4,8,.6);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+dialog form{padding:24px clamp(16px,3vw,28px) 20px;display:flex;flex-direction:column;gap:14px}
+dialog h2{margin:0;font:400 32px/1.05 "Instrument Serif",Georgia,serif}
 label.f{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:15px}
 label.f small{font-weight:400;color:var(--ink2);font-size:13px}
-.in{min-height:46px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);padding:0 12px;font-size:16px;width:100%}
-.in.code{font-family:B612,sans-serif;text-transform:uppercase;font-size:18px}
+.in{min-height:46px;border:1px solid var(--line2);border-radius:12px;background:rgba(255,255,255,.05);padding:0 12px;font-size:16px;width:100%;color:var(--ink)}
+.in:focus{border-color:var(--gold);outline:none;box-shadow:0 0 0 3px rgba(230,198,127,.18)}
+select.in option{background:#111722}
+.in.code{font-family:B612,sans-serif;text-transform:uppercase;font-size:18px;letter-spacing:.04em}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
 @media(max-width:420px){.two{grid-template-columns:minmax(0,1fr)}}
 .sw{display:flex;gap:10px;flex-wrap:wrap}
 .sw label{position:relative}
 .sw input{position:absolute;opacity:0;inset:0;margin:0}
-.sw span{display:block;width:36px;height:36px;border-radius:50%;background:var(--c);border:3px solid var(--panel);box-shadow:0 0 0 1px var(--line)}
-.sw input:checked+span{box-shadow:0 0 0 3px var(--c)}
+.sw span{display:block;width:36px;height:36px;border-radius:50%;background:var(--c);border:3px solid #0f141e;box-shadow:0 0 0 1px var(--line2),0 0 12px -2px var(--c)}
+.sw input:checked+span{box-shadow:0 0 0 3px var(--c),0 0 18px var(--c)}
 .sw input:focus-visible+span{outline:2px solid var(--ink);outline-offset:3px}
 .dact{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px}
 .err{color:var(--bad);font-size:14px;min-height:1.2em;margin:0}
-.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg{display:flex;border:1px solid var(--line2);border-radius:12px;overflow:hidden}
 .seg label{flex:1;position:relative}
 .seg input{position:absolute;opacity:0}
 .seg span{display:flex;min-height:44px;align-items:center;justify-content:center;padding:0 10px;font-weight:600}
-.seg input:checked+span{background:var(--ink);color:var(--panel)}
-.seg input:focus-visible+span{outline:2px solid var(--mag);outline-offset:-2px}
+.seg input:checked+span{background:linear-gradient(135deg,#f4dfa6,#c99d4c);color:#1a1307}
+.seg input:focus-visible+span{outline:2px solid var(--gold);outline-offset:-2px}
 .hr{border-top:1px solid var(--line);margin:4px 0}
 .note{font-size:14px;color:var(--ink2);margin:0}
-.toasts{position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;z-index:20;width:min(460px,calc(100vw - 24px));pointer-events:none}
-.toast{background:var(--bar);color:var(--barink);border-radius:12px;padding:12px 16px;font-size:15px;box-shadow:0 12px 30px rgba(0,0,0,.3);animation:tin .25s ease-out}
-.toast b{color:#f58cc0}
+.toasts{position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;z-index:30;width:min(460px,calc(100vw - 24px));pointer-events:none}
+.toast{background:rgba(14,19,29,.92);border:1px solid rgba(230,198,127,.3);color:var(--ink);border-radius:14px;padding:12px 16px;font-size:15px;box-shadow:0 16px 40px rgba(0,0,0,.5);animation:tin .3s ease-out;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
 @keyframes tin{from{transform:translateY(10px);opacity:0}}
 </style>
 <dialog id="addDlg">
@@ -319,6 +371,8 @@ label.f small{font-weight:400;color:var(--ink2);font-size:13px}
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
 <script src="world.js"></script>
+<script src="countries.js"></script>
+<script src="vendor-globe.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

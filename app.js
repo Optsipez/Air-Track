@@ -19,7 +19,7 @@ const store = {
 };
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const mqDark = matchMedia('(prefers-color-scheme: dark)');
-const isDark = () => { const t = document.documentElement.dataset.theme; return t ? t === 'dark' : mqDark.matches; };
+const isDark = () => true; // the premium look is always night
 const userTZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } })();
 const tzName = userTZ ? userTZ.split('/').pop().replace(/_/g, ' ') : 'Local';
 
@@ -969,16 +969,21 @@ function setFollow(on) {
   follow = !!on;
   const b = $('#zfollow'); if (b) { b.setAttribute('aria-pressed', follow ? 'true' : 'false'); b.classList.toggle('on', follow); }
   $('#glabel').textContent = follow ? 'Following ' + ((byId(selId) || {}).who || 'the plane') + ' · drag to stop' : 'Drag to turn · pinch to zoom';
-  if (follow) { const p = followPos(); if (p) flyTo([-p[0], -p[1]], Math.max(G.k, 18), 900); else { toast('Follow starts once the plane is in the air'); } }
+  if (!follow) return;
+  const p = followPos();
+  if (!p) { toast('Follow starts once the plane is in the air'); return; }
+  if (E.on) { const alt = Math.min(E.g.pointOfView().altitude, 0.32); E.g.pointOfView({ lat: p[1] + hudShift(alt).dLat, lng: p[0], altitude: alt }, reduced ? 0 : 1200); }
+  else flyTo([-p[0], -p[1]], Math.max(G.k, 18), 900);
 }
+function mapDraw() { if (E.on) scene3D(); else gDraw(); }
 function renderAll() {
-  renderFeed(); renderPasses(); renderDetail();
-  if (follow && !G.dragging) { const p = followPos(); if (p && !G.flying) G.rot = [-p[0], -p[1], 0]; }
-  gDraw();
+  renderFeed(); renderPasses(); renderDetail(); renderHud();
+  if (!E.on && follow && !G.dragging) { const p = followPos(); if (p && !G.flying) G.rot = [-p[0], -p[1], 0]; }
+  mapDraw();
 }
 
 /* ---------- globe ---------- */
-const G = { cv: $('#globe'), box: $('#globeBox'), w: 0, h: 0, dpr: 1, rot: [-40, -18, 0], k: 0.95, anim: 0, hits: [], labels: [], queue: [] };
+const G = { cv: $('#globe'), box: $('#globe'), w: 0, h: 0, dpr: 1, rot: [-40, -18, 0], k: 0.95, anim: 0, hits: [], labels: [], queue: [] };
 G.ctx = G.cv.getContext('2d');
 G.proj = d3.geoOrthographic().clipAngle(90).precision(0.35);
 const GRAT = d3.geoGraticule10();
@@ -1123,6 +1128,7 @@ function flyTo(rot, k, ms = 1100) {
   G.anim = requestAnimationFrame(step);
 }
 function fitFlight(f, ms) {
+  if (E.on) return fit3D(f, ms);
   if (!f || !G.w) return;
   const st = S[f.id], D = derive(f);
   if (!D.has) { const h = AIRPORTS[String(settings.home).toUpperCase()] || AIRPORTS.DXB; flyTo([-h.lon, -h.lat], 1.6); return; }
@@ -1179,21 +1185,296 @@ gRO.observe(G.box);
   G.cv.addEventListener('wheel', e => { e.preventDefault(); cancelAnimationFrame(G.anim); G.flying = false; G.k = clamp(G.k * Math.exp(-e.deltaY * 0.0015), 0.8, 28); gDraw(); }, { passive: false });
   G.cv.addEventListener('dblclick', () => fitFlight(byId(selId)));
 }
-$('#zin').addEventListener('click', () => flyTo(G.rot, clamp(G.k * 1.6, 0.8, 28), 350));
-$('#zout').addEventListener('click', () => flyTo(G.rot, clamp(G.k / 1.6, 0.8, 28), 350));
+$('#zin').addEventListener('click', () => { if (E.on) { const v = E.g.pointOfView(); E.g.pointOfView({ altitude: clamp(v.altitude / 1.7, 0.12, 8) }, 450); } else flyTo(G.rot, clamp(G.k * 1.6, 0.8, 28), 350); });
+$('#zout').addEventListener('click', () => { if (E.on) { const v = E.g.pointOfView(); E.g.pointOfView({ altitude: clamp(v.altitude * 1.7, 0.12, 8) }, 450); } else flyTo(G.rot, clamp(G.k / 1.6, 0.8, 28), 350); });
 $('#zfit').addEventListener('click', () => { setFollow(false); fitFlight(byId(selId)); });
 $('#zfollow').addEventListener('click', () => setFollow(!follow));
+
+/* ---------- 3D Earth (WebGL, NASA imagery, live sun) ---------- */
+const E = { on: false, g: null, mat: null, el: $('#globe3d'), ov: $('#overlay'), mk: new Map(), ap: new Map(), sig: '', rsig: '', down: null, dragging: false };
+const VS = `varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+void main() { vUv = uv; vN = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position, 1.0); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`;
+const FS = `#define PI 3.141592653589793
+uniform sampler2D dayT; uniform sampler2D nightT; uniform sampler2D waterT; uniform vec2 sun; uniform vec2 rot;
+varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+float rad(float a) { return a * PI / 180.0; }
+vec3 p2c(vec2 c) { float th = rad(90.0 - c.x); float ph = rad(90.0 - c.y); return vec3(sin(ph) * cos(th), cos(ph), sin(ph) * sin(th)); }
+void main() {
+  float lo = rad(rot.x), la = -rad(rot.y);
+  mat3 rx = mat3(1.0, 0.0, 0.0, 0.0, cos(la), -sin(la), 0.0, sin(la), cos(la));
+  mat3 ry = mat3(cos(lo), 0.0, sin(lo), 0.0, 1.0, 0.0, -sin(lo), 0.0, cos(lo));
+  vec3 s = normalize(rx * ry * p2c(sun));
+  vec3 n = normalize(vN);
+  float k = dot(n, s);
+  vec3 dayC = texture2D(dayT, vUv).rgb;
+  vec3 nightC = texture2D(nightT, vUv).rgb;
+  float w = texture2D(waterT, vUv).r;
+  float dayMix = smoothstep(-0.07, 0.2, k);
+  vec3 d = dayC * (0.6 + 0.55 * clamp(k, 0.0, 1.0));
+  float spec = pow(max(dot(reflect(-s, n), normalize(vV)), 0.0), 42.0) * w * 0.32;
+  d += vec3(1.0, 0.93, 0.8) * spec;
+  vec3 nl = mix(nightC * vec3(1.32, 1.02, 0.68) * 1.45, nightC * vec3(0.32, 0.42, 0.7), w) + vec3(0.003, 0.006, 0.016);
+  float twi = 1.0 - smoothstep(0.0, 0.22, abs(k + 0.02));
+  vec3 col = mix(nl, d, dayMix) + vec3(1.0, 0.48, 0.2) * twi * 0.07;
+  gl_FragColor = vec4(col, 1.0);
+}`;
+const hexA = (hex, a) => { const n = parseInt(String(hex).slice(1), 16); return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`; };
+function webglOK() { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; } }
+function initGlobe3D() {
+  if (!window.Globe || !window.THREE || !webglOK()) return false;
+  try {
+    const T3 = window.THREE;
+    const hi = (navigator.deviceMemory || 8) >= 4 && Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1) >= 1400;
+    const tl = new T3.TextureLoader();
+    const tex = (u, cb) => { const t = tl.load(u, cb); t.anisotropy = 8; return t; };
+    E.mat = new T3.ShaderMaterial({
+      uniforms: { dayT: { value: tex(`img/earth-day-${hi ? '4k' : '2k'}.jpg`) }, nightT: { value: tex(`img/earth-night-${hi ? '4k' : '2k'}.jpg`) }, waterT: { value: tex('img/earth-water.png') }, sun: { value: new T3.Vector2() }, rot: { value: new T3.Vector2() } },
+      vertexShader: VS, fragmentShader: FS
+    });
+    const g = new Globe(E.el, { rendererConfig: { antialias: true, alpha: true, powerPreference: 'high-performance' }, animateIn: false });
+    g.backgroundColor('rgba(0,0,0,0)').globeMaterial(E.mat).showAtmosphere(true).atmosphereColor('#6f9fff').atmosphereAltitude(0.17)
+      .pathPoints('pts').pathPointLat(p => p[1]).pathPointLng(p => p[0]).pathPointAlt(() => 0.006)
+      .pathColor('color').pathStroke('w').pathDashLength(p => p.dl || 0).pathDashGap(p => p.dg || 0).pathDashAnimateTime(p => p.dt || 0)
+      .pathResolution(0.6).pathTransitionDuration(0)
+      .ringLat('lat').ringLng('lng').ringAltitude(0.005).ringColor(r => r.color).ringMaxRadius('max').ringPropagationSpeed('speed').ringRepeatPeriod('period')
+      .onZoom(pov => { E.mat.uniforms.rot.value.set(pov.lng, pov.lat); });
+    g.renderer().setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    const ctl = g.controls();
+    ctl.enableDamping = true; ctl.dampingFactor = 0.07; ctl.rotateSpeed = 0.45; ctl.zoomSpeed = 0.8; ctl.minDistance = 112; ctl.maxDistance = 900;
+    g.pointOfView({ lat: 18, lng: 52, altitude: 3.6 }, 0);
+    E.mat.uniforms.rot.value.set(52, 18);
+    const fit = () => { g.width(E.el.clientWidth || innerWidth); g.height(E.el.clientHeight || innerHeight); };
+    fit();
+    const ro3 = new ResizeObserver(fit); ro3.observe(E.el);
+    const setSun = () => { const sp = subsolar(now()); E.mat.uniforms.sun.value.set(sp[0], sp[1]); };
+    setSun(); setInterval(setSun, 60e3);
+    E.el.addEventListener('pointerdown', e => { E.down = [e.clientX, e.clientY]; });
+    E.el.addEventListener('pointermove', e => { if (E.down && Math.abs(e.clientX - E.down[0]) + Math.abs(e.clientY - E.down[1]) > 6) { E.dragging = true; if (follow) setFollow(false); } });
+    const up = () => { E.down = null; setTimeout(() => { E.dragging = false; }, 50); };
+    E.el.addEventListener('pointerup', up); E.el.addEventListener('pointercancel', up);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) g.pauseAnimation(); else g.resumeAnimation(); });
+    E.g = g; E.on = true;
+    requestAnimationFrame(frame3D);
+    return true;
+  } catch (e) { console.warn('3D globe unavailable, using the flat map', e); E.on = false; return false; }
+}
+function place(el, lat, lon, alt, trk) {
+  const g = E.g, p = g.getCoords(lat, lon, alt), c = g.camera().position;
+  const vis = p.x * (c.x - p.x) + p.y * (c.y - p.y) + p.z * (c.z - p.z) > 0;
+  if (!vis) { if (el.style.visibility !== 'hidden') el.style.visibility = 'hidden'; return; }
+  const sc = g.getScreenCoords(lat, lon, alt);
+  if (el.style.visibility) el.style.visibility = '';
+  el.style.transform = `translate3d(${sc.x.toFixed(1)}px,${sc.y.toFixed(1)}px,0)`;
+  if (trk != null && el.firstChild) {
+    const a = destPt(lat, lon, trk, 60), q = g.getScreenCoords(a[1], a[0], alt);
+    el.firstChild.style.transform = `rotate(${(Math.atan2(q.y - sc.y, q.x - sc.x) * 180 / Math.PI + 90).toFixed(1)}deg)`;
+  }
+}
+function frame3D() {
+  requestAnimationFrame(frame3D);
+  if (!E.on || document.hidden) return;
+  if (follow && !E.dragging) {
+    const p = followPos();
+    if (p) { const v = E.g.pointOfView(), tl = p[1] + hudShift(v.altitude).dLat; let dl = p[0] - v.lng; dl = ((dl + 540) % 360) - 180; if (Math.abs(dl) + Math.abs(tl - v.lat) > 0.002) E.g.pointOfView({ lat: v.lat + (tl - v.lat) * 0.06, lng: v.lng + dl * 0.06 }, 0); }
+  }
+  for (const m of E.mk.values()) place(m.el, m.lat, m.lon, 0.012, m.trk);
+  for (const a of E.ap.values()) place(a.el, a.lat, a.lon, 0.006);
+}
+function syncEls(map, want, make, update) {
+  for (const [k, v] of map) if (!want.has(k)) { v.el.remove(); map.delete(k); }
+  for (const [k, w] of want) {
+    let v = map.get(k);
+    if (!v) { v = { el: make(w) }; E.ov.appendChild(v.el); map.set(k, v); }
+    Object.assign(v, w); update(v);
+  }
+}
+function scene3D() {
+  if (!E.on) return;
+  const items = allFlights().map(f => ({ f, st: S[f.id], D: derive(f) })).filter(x => x.D.has);
+  const paths = [], rings = [], mks = new Map(), aps = new Map();
+  let sig = '', rsig = '';
+  items.sort((a, b) => (a.f.id === selId) - (b.f.id === selId));
+  for (const { f, st, D } of items) {
+    const sel = f.id === selId, col = pcol(f.color);
+    const o = [D.o.lon, D.o.lat], d = [D.d.lon, D.d.lat];
+    const lv = D.live && !D.live.ground ? D.live : null;
+    const pos = lv ? [lv.lon, lv.lat] : D.estPos || null;
+    const fin = ['landed', 'past'].includes(D.phase);
+    if (sel) {
+      const T = turn(f, st, D);
+      if (T && T.inbD && T.inbD.has && !['landed', 'past'].includes(T.inbD.phase)) {
+        const I = T.inbD, io = [I.o.lon, I.o.lat], ip = I.live && !I.live.ground ? [I.live.lon, I.live.lat] : (I.phase === 'air' ? d3.geoInterpolate(io, o)(I.prog || 0) : null);
+        paths.push({ pts: [io, o], color: hexA('#7cc8ff', 0.7), w: 1.4, dl: 0.01, dg: 0.012, dt: 12000 });
+        aps.set('inb:' + I.o.iata, { lat: I.o.lat, lon: I.o.lon, code: I.o.iata, col: '#7cc8ff', inb: true });
+        if (ip) { mks.set('inb:' + f.id, { lat: ip[1], lon: ip[0], trk: I.live ? I.live.trk : bearing(ip[1], ip[0], o[1], o[0]), col: '#7cc8ff', who: 'Inbound ' + dispNum({ iata: T.inb.num || '' }), est: !I.live, sel: false, id: f.id }); sig += 'i' + ip.map(v => v.toFixed(1)).join(','); }
+      }
+    }
+    if (pos) {
+      const tr = D.estPos ? [] : (st.trail || []).filter(p => Array.isArray(p) && p.length === 2);
+      const flown = [o].concat(tr.length > 1 ? tr : [], [pos]);
+      if (sel) paths.push({ pts: flown, color: hexA(col, 0.18), w: 8 });
+      paths.push({ pts: flown, color: col, w: sel ? 2.6 : 1.6 });
+      paths.push({ pts: [pos, d], color: hexA(col, sel ? 0.9 : 0.5), w: sel ? 1.8 : 1.2, dl: 0.012, dg: 0.012, dt: 9000 });
+      mks.set(f.id, { lat: pos[1], lon: pos[0], trk: lv ? lv.trk : bearing(pos[1], pos[0], d[1], d[0]), col, who: f.who, est: !lv || lv.drAge > 2 * MIN, sel, id: f.id });
+      if (sel) { rings.push({ lat: pos[1], lng: pos[0], color: t => hexA(col, 0.85 * (1 - t)), max: 3.4, speed: 1.4, period: 1900 }); rsig = pos.map(v => v.toFixed(1)).join(','); }
+      sig += pos.map(v => v.toFixed(1)).join(',') + ':' + tr.length;
+    } else {
+      if (sel && fin) paths.push({ pts: [o, d], color: hexA(col, 0.18), w: 7 });
+      paths.push(fin ? { pts: [o, d], color: hexA(col, sel ? 0.95 : 0.45), w: sel ? 2.2 : 1.2 } : { pts: [o, d], color: hexA(col, sel ? 0.9 : 0.45), w: sel ? 1.8 : 1.2, dl: 0.012, dg: 0.012, dt: 9000 });
+      if (sel) { const at = fin ? D.d : D.o; rings.push({ lat: at.lat, lng: at.lon, color: t => hexA(col, 0.7 * (1 - t)), max: 2.2, speed: 1, period: 2400 }); rsig = at.iata; }
+    }
+    for (const a of [D.o, D.d]) { const k = 'ap:' + a.iata; if (!aps.has(k) || sel) aps.set(k, { lat: a.lat, lon: a.lon, code: a.iata, col, inb: false }); }
+    sig += '|' + f.id + (sel ? '*' : '') + D.phase + f.color;
+  }
+  if (sig !== E.sig) { E.sig = sig; E.g.pathsData(paths); }
+  rsig += selId || '';
+  if (rsig !== E.rsig) { E.rsig = rsig; E.g.ringsData(rings); }
+  syncEls(E.mk, mks, w => {
+    const el = document.createElement('div'); el.className = 'mk';
+    el.innerHTML = `<div class="pl">${PLANE_SVG}</div><span class="tag"><i></i><span></span></span>`;
+    el.addEventListener('click', () => { const id = el.dataset.id; if (id) { select(id, true); } });
+    return el;
+  }, v => {
+    v.el.style.setProperty('--pc', v.col); v.el.dataset.id = v.id;
+    v.el.classList.toggle('est', !!v.est); v.el.classList.toggle('dim', !v.sel && !String(v.who).startsWith('Inbound'));
+    const t = v.el.querySelector('.tag span'); if (t.textContent !== v.who) t.textContent = v.who;
+    v.el.querySelector('.tag').hidden = !v.sel && !String(v.who).startsWith('Inbound') && E.mk.size > 3;
+  });
+  syncEls(E.ap, aps, () => { const el = document.createElement('div'); el.className = 'apm'; el.innerHTML = '<i></i><b></b>'; return el; },
+    v => { v.el.style.setProperty('--pc', v.col); v.el.classList.toggle('inb', !!v.inb); const b = v.el.querySelector('b'); if (b.textContent !== v.code) b.textContent = v.code; });
+}
+function hudShift(alt) {
+  // On phones the HUD covers the top of the globe: return how far north to aim so targets sit in the clear area
+  const hud = $('#hud');
+  if (innerWidth >= 900 || hud.hidden) return { dLat: 0, k: 1 };
+  const H = E.el.clientHeight || innerHeight, top = E.el.getBoundingClientRect().top;
+  const hb = Math.max(0, hud.getBoundingClientRect().bottom - top);
+  const cb = 64; // zoom buttons sit along the bottom edge on phones
+  return { dLat: ((hb - cb) / 2 + 4) * alt * 53.4 / H, k: H / Math.max(120, H - hb - cb) };
+}
+function fit3D(f, ms) {
+  if (!E.on) return;
+  const dur = reduced ? 0 : (ms || 1400);
+  if (!f) return;
+  const st = S[f.id], D = derive(f);
+  if (!D.has) { const h = AIRPORTS[String(settings.home).toUpperCase()] || AIRPORTS.DXB; E.g.pointOfView({ lat: h.lat, lng: h.lon, altitude: 1.6 }, dur); return; }
+  const pts = [[D.o.lon, D.o.lat], [D.d.lon, D.d.lat]];
+  const T = turn(f, st, D);
+  if (T && T.inbD && T.inbD.has && !['landed', 'past'].includes(T.inbD.phase)) pts.push([T.inbD.o.lon, T.inbD.o.lat]);
+  const ctr = d3.geoCentroid({ type: 'MultiPoint', coordinates: pts });
+  const ang = Math.max(...pts.map(p => d3.geoDistance(ctr, p)));
+  const narrow = E.el.clientWidth < E.el.clientHeight * 0.9;
+  let alt = clamp(ang * (narrow ? 3.4 : 2.5) + 0.35, 0.5, 3.2);
+  const sh0 = hudShift(alt); alt = clamp(alt * sh0.k, 0.5, 3.6);
+  const sh = hudShift(alt);
+  E.g.pointOfView({ lat: clamp(ctr[1] + sh.dLat, -85, 85), lng: ctr[0], altitude: alt }, dur);
+}
+
+/* ---------- where is the plane ---------- */
+const SEAS = [['the Persian Gulf', 23.5, 30.5, 47.5, 56.6], ['the Gulf of Oman', 22.2, 26.7, 56.6, 61.8], ['the Red Sea', 12.5, 30, 32, 43.5], ['the Gulf of Aden', 10.5, 15, 43, 52],
+  ['the Arabian Sea', 0, 25.5, 51, 77.5], ['the Bay of Bengal', 5, 23, 79.5, 95], ['the Andaman Sea', 5, 17, 92, 99], ['the South China Sea', 0, 23, 99, 121], ['the Mediterranean', 30, 46, -6, 36.5],
+  ['the Black Sea', 40.5, 47, 27, 42], ['the Caspian Sea', 36.5, 47.5, 46.5, 55], ['the North Sea', 51, 61, -4, 9], ['the Indian Ocean', -60, 10, 20, 120], ['the Atlantic', -60, 70, -80, -5],
+  ['the Pacific', -60, 65, 120, 180], ['the Pacific', -60, 65, -180, -80], ['the Arctic', 66, 90, -180, 180]];
+let CB = null;
+const whereCache = { k: '', v: '' };
+function whereIs(lon, lat) {
+  const key = lon.toFixed(1) + ',' + lat.toFixed(1);
+  if (whereCache.k === key) return whereCache.v;
+  let v = '';
+  try {
+    const fc = window.COUNTRIES;
+    if (fc && fc.features) {
+      if (!CB) CB = fc.features.map(f => d3.geoBounds(f));
+      for (let i = 0; i < fc.features.length; i++) {
+        const b = CB[i], wrap = b[0][0] > b[1][0];
+        if (lat < b[0][1] - 0.5 || lat > b[1][1] + 0.5) continue;
+        if (!wrap && (lon < b[0][0] - 0.5 || lon > b[1][0] + 0.5)) continue;
+        if (d3.geoContains(fc.features[i], [lon, lat])) { v = fc.features[i].properties.n; break; }
+      }
+    }
+  } catch (e) { v = ''; }
+  if (!v) { const s = SEAS.find(([, a, b, c, d]) => lat >= a && lat <= b && lon >= c && lon <= d); v = s ? s[0] : 'open water'; }
+  whereCache.k = key; whereCache.v = v;
+  return v;
+}
+
+/* ---------- HUD for the selected flight ---------- */
+let lastHud = '';
+function renderHud() {
+  const box = $('#hud'), f = byId(selId);
+  if (!f) { box.hidden = true; lastHud = ''; return; }
+  const D = derive(f), st = S[f.id], col = pcol(f.color), T = now();
+  const [lab, cls] = PH[D.phase] || PH.unknown;
+  const lv = D.live && !D.live.ground ? D.live : null, pos = lv ? [lv.lon, lv.lat] : D.estPos;
+  let big, where = '', stats = [];
+  if (D.phase === 'air') {
+    big = D.eta ? (D.eta > T ? `Lands in <em>${esc(fmtDur(D.eta - T))}</em>` : 'Landing <em>now</em>') : 'In the <em>air</em>';
+    if (pos) where = `${D.lost || D.est || (lv && lv.drAge > 2 * MIN) ? 'Probably over' : 'Over'} <b>${esc(whereIs(pos[0], pos[1]))}</b>`;
+    if (lv) where += ` · ${esc(fAlt(lv.alt))} · ${esc(fSpd(lv.gs))}`;
+    stats = [['Lands', D.eta ? fmtT(D.eta) : '—'], ['To go', D.left != null ? fKm(D.left) : '—'], ['Heading', lv && lv.trk != null ? Math.round(lv.trk) + '° ' + compass(lv.trk) : '—']];
+  } else {
+    big = esc(headline(f, D)).replace(/^(Departs in |Lands in |Landed )(.+?)( ago)?$/, (m, a, b, c) => `${a}<em>${b}</em>${c || ''}`);
+    where = esc(subline(f, D));
+    const s = st.sched || {};
+    if (s.termO || s.gateO) stats.push(['Terminal', s.termO || '—'], ['Gate', s.gateO || '—']);
+    if (D.depE) stats.push(['Departs', fmtT(D.depE)]);
+  }
+  const pct = Math.round((D.prog || 0) * 100);
+  const html = `<div class="hr1"><span class="av">${esc(initials(f.who))}</span>${esc(f.who)}<span class="fno">${esc(dispNum(f))}</span><span class="pill ${cls}">${esc(lab)}</span></div>
+    <div class="big">${big}</div><div class="where">${where}</div>
+    <div class="bar"><span>${esc(D.o ? D.o.iata : '···')}</span><div class="rail"><span style="width:${pct}%"></span>${D.phase === 'air' ? `<svg viewBox="0 0 24 24" style="left:${pct}%"><path d="${PLANE_D}"/></svg>` : ''}</div><span>${esc(D.d ? D.d.iata : '···')}</span></div>
+    ${stats.length ? `<div class="stats">${stats.map(([k, v]) => `<div>${esc(k)}<b>${esc(v)}</b></div>`).join('')}</div>` : ''}`;
+  box.style.setProperty('--pc', col);
+  box.hidden = false;
+  if (html !== lastHud) { box.innerHTML = html; lastHud = html; }
+}
+
+/* ---------- stars ---------- */
+function initStars() {
+  const cv = $('#stars'), cx = cv.getContext('2d');
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const draw = () => {
+    const dpr = Math.min(2, window.devicePixelRatio || 1), w = innerWidth, h = innerHeight;
+    cv.width = w * dpr; cv.height = h * dpr; cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, w, h);
+    seed = 7;
+    const n = Math.round(w * h / 2600);
+    for (let i = 0; i < n; i++) {
+      const x = rnd() * w, y = rnd() * h, r = rnd() ** 3 * 1.4 + 0.25, a = 0.25 + rnd() * 0.7, warm = rnd();
+      cx.beginPath(); cx.arc(x, y, r, 0, Math.PI * 2);
+      cx.fillStyle = warm > 0.85 ? `rgba(255,226,190,${a})` : warm < 0.15 ? `rgba(190,215,255,${a})` : `rgba(255,255,255,${a})`;
+      cx.fill();
+    }
+    const gr = cx.createRadialGradient(w * 0.75, h * 0.2, 0, w * 0.75, h * 0.2, Math.max(w, h) * 0.7);
+    gr.addColorStop(0, 'rgba(70,90,160,.10)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    cx.fillStyle = gr; cx.fillRect(0, 0, w, h);
+  };
+  draw();
+  addEventListener('resize', () => { clearTimeout(initStars.t); initStars.t = setTimeout(draw, 150); });
+}
+
+/* ---------- phone bottom sheet ---------- */
+$('#handle').addEventListener('click', () => {
+  const p = $('#panel'), open = !p.classList.contains('open');
+  p.classList.toggle('open', open);
+  $('#handle').setAttribute('aria-expanded', open ? 'true' : 'false');
+  document.documentElement.style.setProperty('--sheet', open ? '86dvh' : '46dvh');
+});
 
 /* ---------- selection & actions ---------- */
 function select(id, fromGlobe) {
   selId = id; store.set('sel', id); invalidate();
   const f = byId(id);
   if (f) { if (derive(f).has) fitFlight(f); else if (S[f.id]) S[f.id].fit = true; }
-  if (fromGlobe && innerWidth < 900) setTimeout(() => $('#detail').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' }), 60);
+  if (fromGlobe) showDetail();
+}
+function showDetail() {
+  const panel = $('#panel'), det = $('#detail');
+  setTimeout(() => panel.scrollTo({ top: Math.max(0, det.offsetTop - 8), behavior: reduced ? 'auto' : 'smooth' }), 60);
 }
 document.addEventListener('click', e => {
   const sel = e.target.closest('[data-sel]');
-  if (sel) { select(sel.dataset.sel); if (innerWidth < 900) $('#detail').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' }); return; }
+  if (sel) { select(sel.dataset.sel); showDetail(); return; }
   const a = e.target.closest('[data-act]');
   if (!a) return;
   const f = a.dataset.id ? byId(a.dataset.id) : null;
@@ -1384,12 +1665,15 @@ mqDark.addEventListener('change', () => { lastDetail = ''; lastPasses = ''; inva
 new MutationObserver(() => { lastDetail = ''; lastPasses = ''; invalidate(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { invalidate(); pump(); } });
 (async () => {
+  initGlobe3D();
+  initStars();
   invalidate();
   mode = await probe();
   if (mode === 'demo') {
     showSamples = true; demoList = makeDemo(); simTick();
     if (!byId(selId)) selId = demoList[0].id;
     setInterval(() => { simTick(); invalidate(); }, 3000);
+    setInterval(() => { if (!document.hidden) mapDraw(); }, 1000);
   } else {
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { /* optional */ });
     checkImport();
@@ -1397,14 +1681,16 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { in
     findRelay().then(() => pump(true));
     setInterval(pump, 2000);
     setInterval(() => { if (showSamples) simTick(); invalidate(); }, 5000);
-    setInterval(() => { if (!document.hidden && allFlights().some(x => derive(x).phase === 'air')) { if (follow && !G.dragging && !G.flying) { const p = followPos(); if (p) G.rot = [-p[0], -p[1], 0]; } gDraw(); } }, 1000);
+    setInterval(() => { if (!document.hidden && allFlights().some(x => derive(x).phase === 'air')) { if (!E.on && follow && !G.dragging && !G.flying) { const p = followPos(); if (p) G.rot = [-p[0], -p[1], 0]; } mapDraw(); } }, 1000);
   }
+  if (!E.on) { $('#globe').hidden = false; $('#globe3d').hidden = true; gSize(); }
   invalidate();
-  gSize();
   const f = byId(selId);
-  if (f && derive(f).has) setTimeout(() => fitFlight(f, 2200), 500);
+  if (f && !derive(f).has && S[f.id]) S[f.id].fit = true;
+  if (f && derive(f).has) setTimeout(() => fitFlight(f, 2600), E.on ? 700 : 500);
+  else if (E.on) { const h = AIRPORTS[String(settings.home).toUpperCase()] || AIRPORTS.DXB; E.g.pointOfView({ lat: h.lat + 6, lng: h.lon, altitude: 2.2 }, reduced ? 0 : 2600); }
   else { const h = AIRPORTS[String(settings.home).toUpperCase()] || AIRPORTS.DXB; G.rot = [-h.lon, -h.lat + 8, 0]; gDraw(); }
-  setInterval(() => gDraw(), 60000);
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { gDraw(); }).catch(() => { /* fonts optional */ });
+  setInterval(() => mapDraw(), 60000);
+  if (!E.on && document.fonts && document.fonts.ready) document.fonts.ready.then(() => { gDraw(); }).catch(() => { /* fonts optional */ });
 })();
 }
