@@ -2,6 +2,7 @@
    The free ADS-B feeds send no CORS header, so a web page can't read them directly.
    This reads them server-side and adds the header. The same file runs on Vercel (as /api/live)
    and as a Cloudflare Worker (paste it into a new Worker).
+   Free sources: adsb.lol, adsb.fi and, by transponder code, the OpenSky Network.
    Optional environment variables, to share one key with every family device:
    ADB_KEY (AeroDataBox), FR24_KEY (Flightradar24 API token), FA_KEY (FlightAware AeroAPI key). */
 const FEEDS = [
@@ -20,6 +21,17 @@ const FR24_BY = { callsigns: /^[A-Z0-9]{2,8}$/, flights: /^[A-Z0-9]{2,8}$/, regi
 const FA_PATH = /^\/flights\/([A-Z0-9]{2,8}|[A-Za-z0-9_-]{6,80}\/position)$/;
 const cooldown = {};
 
+/* OpenSky Network (free, anonymous): only filters by transponder code, used when the other feeds have nothing */
+async function opensky(hex) {
+  const r = await get(`https://opensky-network.org/api/states/all?icao24=${hex.toLowerCase()}`, {}, 9000);
+  if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+  const j = await r.json(), st = j && j.states && j.states[0];
+  if (!st || st[6] == null) return [];
+  const [icao24, callsign, , tpos, lastc, lon, lat, baro, ground, vel, trk, vr] = st;
+  const nowS = j.time || Date.now() / 1000;
+  return [{ hex: icao24, flight: String(callsign || '').trim(), lat, lon, alt_baro: ground ? 'ground' : Math.round((baro || 0) * 3.28084),
+    gs: vel != null ? Math.round(vel * 1.94384) : null, track: trk, baro_rate: vr != null ? Math.round(vr * 196.85) : null, seen_pos: Math.max(0, Math.round(nowS - (tpos || lastc || nowS))) }];
+}
 const reply = (status, body, extra = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...CORS, ...extra } });
 
@@ -75,24 +87,32 @@ export default {
 
     const kind = s.get('kind'), q = String(s.get('q') || '').toUpperCase();
     if (!VAL[kind] || !VAL[kind].test(q)) return reply(400, { error: 'bad request' });
-    let lastErr = 'no feed available';
+    // Ask each free feed in turn and return the first that hears the plane (one may cover an area the other doesn't)
+    let lastErr = 'no feed available', answered = null;
+    const ok = (body) => reply(200, body, { 'cache-control': 'public, max-age=5, s-maxage=8' });
     for (const f of FEEDS) {
       if ((cooldown[f.name] || 0) > Date.now()) continue;
       try {
         const r = await get(`${f.base}/${f.p[kind]}/${encodeURIComponent(q)}`);
-        if (r.status === 404) return reply(200, { ac: [], src: f.name }, { 'cache-control': 'public, max-age=5, s-maxage=8' });
+        if (r.status === 404) { answered = answered || f.name; continue; }
         if (!r.ok) {
           lastErr = `${f.name} HTTP ${r.status}`;
           if (r.status === 429 || r.status === 403 || r.status >= 500) cooldown[f.name] = Date.now() + (r.status === 429 ? 5 * 60e3 : 60e3);
           continue;
         }
-        const j = await r.json();
-        return reply(200, { ac: j.ac || j.aircraft || [], src: f.name, now: j.now || null }, { 'cache-control': 'public, max-age=5, s-maxage=8' });
+        const j = await r.json(), ac = (j.ac || j.aircraft || []).filter(a => a && a.lat != null);
+        if (ac.length) return ok({ ac, src: f.name, now: j.now || null });
+        answered = answered || f.name;
       } catch (e) {
         lastErr = `${f.name} ${e.name === 'AbortError' ? 'timed out' : 'unreachable'}`;
         cooldown[f.name] = Date.now() + 30e3;
       }
     }
+    if (kind === 'hex' && (cooldown.opensky || 0) < Date.now()) {
+      try { const ac = await opensky(q); if (ac.length) return ok({ ac, src: 'OpenSky' }); answered = answered || 'OpenSky'; }
+      catch (e) { cooldown.opensky = Date.now() + (e.status === 429 ? 10 * 60e3 : 60e3); }
+    }
+    if (answered) return ok({ ac: [], src: answered });
     return reply(502, { error: lastErr });
   }
 };

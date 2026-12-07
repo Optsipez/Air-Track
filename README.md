@@ -39,7 +39,7 @@ With FlightAware, Contrail also draws the airline's filed route and moves the pl
 
 | What | Source | Key needed |
 |---|---|---|
-| Live positions | [adsb.lol](https://adsb.lol) (ODbL 1.0), then [adsb.fi](https://adsb.fi) as a fallback, through the relay | No |
+| Live positions | [adsb.lol](https://adsb.lol) (ODbL 1.0), [adsb.fi](https://adsb.fi) and, by transponder code, the [OpenSky Network](https://opensky-network.org), through the relay | No |
 | Routes, airlines, aircraft | [adsbdb](https://www.adsbdb.com) | No |
 | Schedules, delays, gates, belts, assigned tail number, inbound leg | [AeroDataBox](https://aerodatabox.com) via RapidAPI or API.market | Optional, free tier |
 

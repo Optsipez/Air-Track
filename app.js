@@ -421,10 +421,15 @@ function deriveLeg(r, s, lv, depHint, airDep) {
   else if (airline && (!expect || airline > expect - 40 * MIN)) { eta = airline; etaSrc = 'airline'; }
   else if (expect) { eta = expect; etaSrc = 'schedule'; }
   else if (depE && total) { eta = depE + total / 830 * HR + 22 * MIN; etaSrc = 'distance'; }
+  let guessed = false;
   if (phase === 'unknown') {
     if (depE && T < depE) phase = 'sched';
-    else if (eta && T > eta + 25 * MIN) phase = 'past';
+    else if (eta && T > eta + 25 * MIN) { phase = 'past'; guessed = !(s && s.arrR); }
     else if (depE && T >= depE) phase = 'nosig';
+  }
+  if (((s && s.arrR) || /arrived|landed/.test(status)) && !['canceled', 'diverted'].includes(phase)) {
+    // The airline or airport reports the landing: trust it unless a fresh fix shows the plane still high in the air
+    if (!(live && !live.ground && !live.estimated && T - live.ts < 3 * MIN && live.alt > 3000)) { phase = 'landed'; guessed = false; }
   }
   if ((phase === 'sched' || phase === 'checkin') && delay >= 15) phase = 'delayed';
   const departed = !!(s && s.depR) || ['air', 'landed', 'past', 'canceled', 'diverted'].includes(phase);
@@ -435,7 +440,7 @@ function deriveLeg(r, s, lv, depHint, airDep) {
     else if (phase === 'air' && depE && eta && eta > depE) { const up = s && s.depR ? s.depR : depE + 20 * MIN; prog = clamp((T - up) / Math.max(MIN, eta - up), 0, 0.99); }
     else prog = 0;
   }
-  return { o, d, has, total, left, fromO, prog, phase, depS, depE, arrS: s ? s.arrS : null, eta, etaSrc, etaLo, etaHi, delay, late, live, status, est: estPosFlag, takeoff };
+  return { o, d, has, total, left, fromO, prog, phase, depS, depE, arrS: s ? s.arrS : null, eta, etaSrc, etaLo, etaHi, delay, late, live, status, est: estPosFlag, takeoff, unconfirmed: guessed };
 }
 function derive(f) {
   const st = S[f.id] || (S[f.id] = newState());
@@ -451,7 +456,7 @@ function derive(f) {
       let eta = s && s.arrR ? s.arrR : null;
       if (!eta && fx) { const e = landingEstimate(fx, fx.ts, fx.gs, D.d, D.total, s, D.takeoff || st.air.dep); eta = e.eta; D.etaSrc = e.src; D.etaLo = e.lo; D.etaHi = e.hi; }
       if (!eta) eta = D.eta;
-      if (eta && T < eta + 30 * MIN) {
+      if (eta && T < eta + 10 * MIN) {
         D.phase = 'air'; D.lost = true; D.eta = eta;
         if (fx) {
           const fr = clamp((T - fx.ts) / Math.max(MIN, eta - fx.ts), 0, 0.99);
@@ -459,7 +464,7 @@ function derive(f) {
           const ep = { lon: D.estPos[0], lat: D.estPos[1] };
           D.fromO = gcKm(ep, D.o); D.left = gcKm(ep, D.d); D.prog = clamp(D.fromO / Math.max(1, D.fromO + D.left), 0, 0.99);
         } else D.prog = clamp((T - st.air.dep) / Math.max(MIN, eta - st.air.dep), 0, 0.99);
-      } else { D.phase = 'past'; D.prog = 1; D.eta = eta; }
+      } else { D.phase = T < eta + 60 * MIN ? 'landed' : 'past'; D.unconfirmed = true; D.prog = 1; D.eta = eta; }
     }
   }
   const plan = st.plan && st.plan.length > 2 ? st.plan : null;
@@ -485,7 +490,7 @@ function derive(f) {
   }
   if (st.etaPro && T - st.etaPro.at < 20 * MIN && ['air', 'taxi', 'hold'].includes(D.phase) && !(s && s.arrR) && st.etaPro.t > T - 30 * MIN) { D.eta = st.etaPro.t; D.etaSrc = st.etaPro.src; D.etaLo = D.etaHi = null; }
   D.plan = plan;
-  if (D.phase === 'landed' && !st.landedAt) st.landedAt = (s && s.arrR) || (D.live && D.live.ts) || T;
+  if (D.phase === 'landed' && !st.landedAt && !D.unconfirmed) st.landedAt = Math.min(T, (s && (s.arrR || s.arrE)) || (D.live && D.live.ground ? D.live.ts : 0) || D.eta || T);
   if (D.phase === 'air' && D.live) { st.air = st.air || { dep: (s && s.depR) || T }; st.air.eta = D.eta; }
   if (f.date > addDays(t, 1) && !['air', 'taxi', 'landed', 'canceled'].includes(D.phase)) D.phase = 'future';
   if (f.date < addDays(t, -2) && ['unknown', 'nosig', 'sched'].includes(D.phase)) D.phase = 'past';
@@ -519,8 +524,15 @@ function turn(f, st, D) {
   else { cls = 'bad'; text = `Likely to leave about ${fmtDur((n.need - buf) * MIN)} late`; }
   return { inb, inbD, buf, cls, text, estDep: Math.max(dep, eta + n.need * MIN), ...n };
 }
+function phOf(D) {
+  if (D.unconfirmed && D.phase === 'landed') return ['Probably landed', 'warn'];
+  if (D.unconfirmed && D.phase === 'past') return ['Probably arrived', ''];
+  return PH[D.phase] || PH.unknown;
+}
 function headline(f, D) {
   const T = now();
+  if (D.unconfirmed && D.phase === 'landed') return 'Probably landed';
+  if (D.unconfirmed && D.phase === 'past') return 'Probably arrived';
   switch (D.phase) {
     case 'sched': case 'delayed': case 'checkin': case 'boarding': case 'gate':
       if (D.depE && D.depE > T) return 'Departs in ' + fmtDur(D.depE - T);
@@ -556,6 +568,7 @@ function subline(f, D) {
   }
   if (D.delay >= 5 && ['sched', 'delayed', 'checkin', 'boarding', 'gate'].includes(D.phase)) return `${D.delay}m late · now ${fmtT(D.depE)}`;
   if (D.depE && ['sched', 'checkin', 'boarding', 'gate', 'future'].includes(D.phase)) return 'Scheduled ' + when(D.depE);
+  if (D.unconfirmed && D.eta) return `Due around ${fmtT(D.eta)} · no signal or airport report to confirm yet`;
   if ((D.phase === 'landed' || D.phase === 'past') && D.eta) return 'Arrived ' + when(D.landedAt || D.eta);
   if (D.phase === 'nosig') return 'Can take a few minutes after take-off';
   if (D.phase === 'unknown' && !f.sample) return mode === 'demo' ? 'Live data runs on your own link' : relayChecked && !relay ? 'Live positions off on this link' : 'Checking live feeds';
@@ -642,8 +655,8 @@ async function jobLive(f, st) {
   if (st.live && st.live.pro && !st.live.estimated && now() - st.live.ts < 75e3) return 'skip';
   const cs = ourCs(f, st);
   let res = cs ? await adsb('cs', cs) : null, ac = bestAc(res && res.list), asked = cs;
-  const hex = st.sched && st.sched.hex;
-  if (!ac && hex && derive(f).depE && now() > derive(f).depE - 30 * MIN) {
+  const hex = (st.sched && st.sched.hex) || (st.live && st.live.hex) || null;
+  if (!ac && hex && (st.air || (derive(f).depE && now() > derive(f).depE - 30 * MIN))) {
     res = await adsb('hex', hex); ac = bestAc(res.list); asked = cs + ' and Mode S ' + hex;
     if (ac && ac.flight && cs && String(ac.flight).trim().toUpperCase() !== cs) ac = null;
   }
@@ -704,6 +717,8 @@ function interval(job, f, st, res) {
     case 'sched':
       if (!hasKey()) return 5 * MIN;
       if (unitsLeft() < 20) return 6 * HR;
+      if (D.unconfirmed) return 4 * MIN;
+      if (D.phase === 'air' && D.eta && D.eta - T < 40 * MIN) return 4 * MIN;
       if (done) return 6 * HR;
       if (D.phase !== 'air' && soon != null && soon < 30 * MIN) return 5 * MIN;
       if (D.phase === 'air' || (soon != null && soon < 3 * HR)) return 10 * MIN;
@@ -713,6 +728,7 @@ function interval(job, f, st, res) {
       if (res === 'skip') return st.live && st.live.pro ? 30e3 : 10 * MIN;
       if (D.phase === 'air' || D.phase === 'taxi' || D.phase === 'hold') return 30e3;
       if (D.late >= 1) return 60e3;
+      if (D.unconfirmed) return 45e3;
       if (D.phase === 'landed') return 4 * MIN;
       if (done) return HR;
       if (soon != null && soon > 3 * HR) return 10 * MIN;
@@ -764,19 +780,20 @@ function refreshFlight(f) {
 function watch(f) {
   const st = S[f.id], D = derive(f), T = turn(f, st, D), p = st.prev, who = f.who || 'Flight';
   const o = D.o ? D.o.iata : '', d = D.d ? D.d.iata : '';
-  const cur = { phase: D.phase, gate: D.gate || null, delay: D.delay || 0, risk: T && T.cls || null, inbPh: T && T.inbD ? T.inbD.phase : (T && T.here ? 'here' : null) };
+  const cur = { unconf: !!D.unconfirmed, phase: D.phase, gate: D.gate || null, delay: D.delay || 0, risk: T && T.cls || null, inbPh: T && T.inbD ? T.inbD.phase : (T && T.here ? 'here' : null) };
   if (p) {
     const say = (txt, tag) => event(f, txt, tag);
     if (p.phase !== cur.phase) {
       if (cur.phase === 'air' && ['sched', 'delayed', 'checkin', 'boarding', 'gate', 'taxi', 'hold'].includes(p.phase)) say(`${who} took off from ${o}`, 'air');
       else if (cur.phase === 'hold' && p.phase !== 'taxi') say(`${who}'s plane is waiting to take off at ${o}`, 'hold');
       else if (cur.phase === 'air' && p.phase === 'nosig') say(`${who} is in the air, ${D.d ? 'heading to ' + d : 'signal found'}`, 'air');
-      else if (cur.phase === 'landed' && p.phase !== 'past') say(`${who} landed in ${d}`, 'landed');
+      else if (cur.phase === 'landed' && p.phase !== 'past') say(cur.unconf ? `${who} has probably landed in ${d} (around ${fmtT(D.eta)}), not confirmed yet` : `${who} landed in ${d}`, 'landed');
       else if (cur.phase === 'boarding') say(`${who}'s flight is boarding${D.gate ? ' at gate ' + D.gate : ''}`, 'boarding');
       else if (cur.phase === 'taxi' && !['air', 'hold'].includes(p.phase)) say(`${who}'s plane has pushed back and is taxiing at ${o}`, 'taxi');
       else if (cur.phase === 'canceled') say(`${who}'s flight ${dispNum(f)} was cancelled`, 'canceled');
       else if (cur.phase === 'diverted') say(`${who}'s flight ${dispNum(f)} has diverted`, 'diverted');
     }
+    if (p.unconf && !cur.unconf && ['landed', 'past'].includes(cur.phase)) say(`Confirmed: ${who} landed in ${d}${D.landedAt ? ' at ' + fmtT(D.landedAt) : ''}`, 'landed-ok');
     if (p.gate && cur.gate && p.gate !== cur.gate) say(`Gate change for ${who}: ${cur.gate} (was ${p.gate})`, 'gate');
     if (cur.delay - (p.delay || 0) >= 15) say(`${who}'s flight is delayed, now leaving ${fmtT(D.depE)}`, 'delay');
     if (p.risk && cur.risk && p.risk !== cur.risk && T && T.text) say(`Inbound plane for ${who}: ${T.text.toLowerCase()}`, 'risk');
@@ -850,7 +867,7 @@ function simTick() {
 /* ---------- rendering: passes ---------- */
 const RANK = { air: 0, taxi: 1, hold: 1, boarding: 2, gate: 2, delayed: 3, checkin: 3, sched: 4, nosig: 4, unknown: 5, ground: 5, landed: 6, diverted: 6, future: 7, past: 8, canceled: 9 };
 function passHTML(f, D) {
-  const col = pcol(f.color), [lab, cls] = PH[D.phase] || PH.unknown, st = S[f.id];
+  const col = pcol(f.color), [lab, cls] = phOf(D), st = S[f.id];
   const T = turn(f, st, D);
   const pct = Math.round((D.prog || 0) * 100);
   let inb = '';
@@ -1054,7 +1071,7 @@ function renderDetail() {
   if (!f && list.length) { f = list[0]; selId = f.id; }
   let html = '';
   if (f) {
-    const st = S[f.id], D = derive(f), col = pcol(f.color), [lab, cls] = PH[D.phase] || PH.unknown;
+    const st = S[f.id], D = derive(f), col = pcol(f.color), [lab, cls] = phOf(D);
     const legs = st.legs ? `<div class="card" style="margin-top:18px"><h3>This flight number has ${st.legs.length} legs</h3><p class="sub">Pick the one you're tracking.</p><div style="display:flex;gap:8px;flex-wrap:wrap">${st.legs.map(l => `<button class="btn ${st.sched && st.sched.o && st.sched.o.icao === l.icao ? 'pri' : ''}" data-act="leg" data-id="${esc(f.id)}" data-v="${esc(l.icao)}">${esc(l.o)} → ${esc(l.d)}</button>`).join('')}</div></div>` : '';
     const notes = [];
     if (st.schedNote) notes.push(st.schedNote);
@@ -1544,7 +1561,7 @@ function renderHud() {
   const box = $('#hud'), f = byId(selId);
   if (!f) { box.hidden = true; lastHud = ''; return; }
   const D = derive(f), st = S[f.id], col = pcol(f.color), T = now();
-  const [lab, cls] = PH[D.phase] || PH.unknown;
+  const [lab, cls] = phOf(D);
   const lv = D.live && !D.live.ground ? D.live : null, pos = lv ? [lv.lon, lv.lat] : D.estPos;
   let big, where = '', stats = [];
   if (D.phase === 'air') {
